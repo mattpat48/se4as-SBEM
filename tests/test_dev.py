@@ -64,10 +64,11 @@ def test_mqtt_pub_command_uses_admin_credentials_and_json_payload():
 def test_load_scenarios_reads_the_simulator_catalog():
     catalog = dev.load_scenarios(ROOT / "simulator" / "scenarios.py")
     assert catalog["fire"] == "apartment"
+    assert catalog["water_leak"] == "apartment"
     assert catalog["earthquake"] == "complex"
     assert catalog["blackout"] == "complex_or_building"
     assert catalog["sensor_fault"] == "sensor"
-    assert len(catalog) == 14
+    assert len(catalog) == 15
 
 
 def test_scenario_start_payload_omits_empty_params():

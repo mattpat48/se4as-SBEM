@@ -20,12 +20,12 @@ def run(sim, real_seconds):
 
 def test_readings_shape_and_count(sim):
     r = sim.sample_readings(100.0)
-    assert len(r) == 414
+    assert len(r) == 478
     assert set(r[0]) == {"device_id", "value", "unit", "timestamp", "sim_time"}
 
 
 def test_actuator_states_full_then_changed(sim):
-    assert len(sim.actuator_states(0, only_changed=False)) == 283
+    assert len(sim.actuator_states(0, only_changed=False)) == 417
     assert sim.actuator_states(0, only_changed=True) == []
     sim.handle_command("A-2-1.window", {"cmd_id": "c", "command": {"position": "open"}}, 1)
     assert [s["device_id"] for s in sim.actuator_states(1, only_changed=True)] == ["A-2-1.window"]

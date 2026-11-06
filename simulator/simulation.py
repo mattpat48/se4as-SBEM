@@ -12,12 +12,13 @@ from energy import BuildingState, Flows, actuator_power, apartment_flows, charge
 from environment import Environment
 from model import ComplexModel
 from occupancy import EVFleet, Occupancy
-from physics import (ApartmentInputs, ApartmentState, StairwellState, cooling_active, heating_active, ignite,
-                     spread_fire, step_apartment_air, step_apartment_hazards, step_stairwell)
+from physics import (ApartmentInputs, ApartmentState, StairwellState, boiler_active, cooling_active, drying_active,
+                     heating_active, ignite, spread_fire, step_apartment_air, step_apartment_hazards, step_stairwell)
 from scenarios import ActiveScenario, ScenarioError, ScenarioManager
 
 _APARTMENT_FIELDS = {"temperature": "temperature", "humidity": "humidity", "co2": "co2", "smoke": "smoke",
-                     "gas": "gas", "co": "co", "noise_level": "noise", "light": "light"}
+                     "gas": "gas", "co": "co", "noise_level": "noise", "light": "light",
+                     "pm10": "pm10", "pm2_5": "pm2_5"}
 _FLOW_FIELDS = {"power": "power_w", "water_flow": "water_l_min", "gas_flow": "gas_m3_h"}
 READING_DECIMALS = 3
 
@@ -54,6 +55,9 @@ class Simulation:
         self._fire_rng = self._rng("fire")
         self._adjacency = {u.id: list(u.adjacent) for u in self._apartment_units}
         self._flows: dict[str, Flows] = {}
+        self._hvac_active: dict[str, tuple[bool, bool, bool]] = {}
+        self._boiler_burning: dict[str, bool] = {}
+        self._pre_boost_vent: dict[str, int] = {}
         self._charger_w: dict[str, float] = {u.id: 0.0 for u in self._chargers}
         self._essential_ok: dict[str, bool] = {u.id: True for u in self._building_units}
         self._lit: set[str] = set()                 # apartments set on fire by an active scenario
@@ -82,12 +86,34 @@ class Simulation:
         p = self.model.physics
         effects = self.scenarios.effects(now)
 
+        # Advance HVAC boost timers in simulated time; restore pre-boost ventilation if no emergency is active.
+        if dt > 0:
+            for u in self._apartment_units:
+                hvac_act = self.actuators[f"{u.id}.hvac"]
+                if hvac_act.step_timer(dt):
+                    s_apt = self.apartments[u.id]
+                    vent_act = self.actuators[f"{u.id}.ventilation"]
+                    has_emergency = (
+                        s_apt.fire > 0
+                        or s_apt.gas > 2.0
+                        or s_apt.co > 35.0
+                        or self._state(u.id, "alarm")["siren"] == "on"
+                    )
+                    if not has_emergency and vent_act.last_issued_by not in ("tier1", "safety", "emergency"):
+                        prev_lvl = self._pre_boost_vent.pop(u.id, 1)
+                        vent_act.declared["level"] = prev_lvl
+                        if vent_act.fault != "no_effect":
+                            vent_act.effective["level"] = prev_lvl
+
         # Fires started by scenarios; stopped scenarios hand their fires to the firefighters.
         for apt in sorted(effects.burning - self._lit):
             ignite(self.apartments[apt], p)
         for apt in self._lit - effects.burning:
             if self.apartments[apt].fire > 0:
                 self.apartments[apt].extinguishing = True
+        for apt in effects.burning:
+            if self.apartments[apt].fire > 0 and self._state(apt, "sprinkler").get("state") != "on":
+                self.apartments[apt].extinguishing = False
         self._lit = set(effects.burning)
         if not effects.burning:
             for s in self.apartments.values():
@@ -122,11 +148,16 @@ class Simulation:
                 orientation=a["orientation"], insulation=a["insulation"], powered=self.buildings[bid].grid_ok,
                 showering=activity.showering, cooking=activity.cooking,
                 siren_on=self._state(u.id, "alarm")["siren"] == "on" or building_siren[bid],
-                gas_leak_rate=effects.gas_leaks.get(u.id, 0.0), co_rate=effects.co_sources.get(u.id, 0.0))
-            heating, cooling = heating_active(s, inp, p), cooling_active(s, inp, p)
+                gas_leak_rate=effects.gas_leaks.get(u.id, 0.0), co_rate=effects.co_sources.get(u.id, 0.0),
+                water_leak_rate=effects.water_leaks.get(u.id, 0.0))
+            heating = heating_active(s, inp, p)
+            cooling = cooling_active(s, inp, p)
+            drying = drying_active(s, inp, p)
+            self._hvac_active[u.id] = (heating, cooling, drying)
+            self._boiler_burning[u.id] = boiler_active(s, inp, p)
             step_apartment_air(s, inp, dt, p)
             step_apartment_hazards(s, inp, dt, p)
-            flows = apartment_flows(inp, types, heating, cooling, effects.appliances_max, p)
+            flows = apartment_flows(inp, types, heating, cooling, effects.appliances_max, p, drying=drying)
             if not inp.powered and not self._essential_ok[bid]:
                 flows.power_w = 0.0
             self._flows[u.id] = flows
@@ -153,7 +184,7 @@ class Simulation:
         u = self.model.units[unit_id]
         if u.kind == "building":
             return u.id
-        return u.attrs.get("building")
+        return u.attrs.get("building") or u.attrs.get("reference_building")
 
     # ------------------------------------------------------------- readings
 
@@ -192,15 +223,54 @@ class Simulation:
                         "timestamp": real_ts, "sim_time": sim_time})
         return out
 
+    def _refresh_apartment_active(self, uid: str) -> None:
+        if uid not in self.apartments:
+            return
+        u = self.model.units[uid]
+        s, a = self.apartments[uid], u.attrs
+        bid = a["building"]
+        inp = ApartmentInputs(
+            outdoor=self.env.state, people=self.occupancy.home.get(uid, 0), awake=True,
+            actuators={t: self._state(uid, t) for t in u.actuators}, volume_m3=a["volume_m3"],
+            orientation=a["orientation"], insulation=a["insulation"], powered=self.buildings[bid].grid_ok,
+            showering=False, cooking=False, siren_on=False)
+        p = self.model.physics
+        self._hvac_active[uid] = (heating_active(s, inp, p), cooling_active(s, inp, p), drying_active(s, inp, p))
+        self._boiler_burning[uid] = boiler_active(s, inp, p)
+
     def _actuator_power(self, act: ActuatorDevice) -> float:
         t, uid = act.device.type, act.device.unit_id
         if t == "battery":
             return self.buildings[uid].battery_power_w
         if t == "ev_charger":
             return self._charger_w[uid]
+        if uid == "park":
+            all_blackout = all(not b.grid_ok for b in self.buildings.values())
+            if not act.atype.essential:
+                return 0.0 if all_blackout else actuator_power(act.atype, act.effective)
+            ref_bid = self._building_of("park")
+            if all_blackout and (ref_bid is None or not self._essential_ok.get(ref_bid, False)):
+                return 0.0
+            return actuator_power(act.atype, act.effective)
         bid = self._building_of(uid)
-        if bid is not None and not act.atype.essential and not self.buildings[bid].grid_ok:
-            return 0.0
+        if bid is not None:
+            if not act.atype.essential and not self.buildings[bid].grid_ok:
+                return 0.0
+            if act.atype.essential and not self.buildings[bid].grid_ok and not self._essential_ok.get(bid, True):
+                return 0.0
+        if t == "boiler":
+            if uid not in self._boiler_burning:
+                self._refresh_apartment_active(uid)
+            return actuator_power(act.atype, act.effective) if self._boiler_burning.get(uid, False) else 0.0
+        if t == "hvac":
+            if uid not in self._hvac_active:
+                self._refresh_apartment_active(uid)
+            eff = act.effective
+            mode = eff.get("mode", "off")
+            heating, cooling, drying = self._hvac_active.get(uid, (False, False, False))
+            if (mode == "heat" and not heating) or (mode == "cool" and not cooling) or (mode == "dry" and not drying):
+                eff = {**eff, "mode": "fan" if int(eff.get("filter_level", 0)) > 0 else "off"}
+            return actuator_power(act.atype, eff)
         return actuator_power(act.atype, act.effective)
 
     def actuator_states(self, real_ts: float, only_changed: bool) -> list[dict]:
@@ -216,6 +286,8 @@ class Simulation:
                 msg["state"]["car_connected"] = car.connected
                 msg["state"]["energy_needed_kwh"] = round(car.energy_needed_kwh, 2)
                 key = (key, car.connected)
+            elif act.device.type == "hvac" and act.boost_remaining_s > 0:
+                key = (key, round(act.boost_remaining_s, 1))
             changed = self._published.get(did) != key
             self._published[did] = key
             if changed or not only_changed:
@@ -232,7 +304,37 @@ class Simulation:
         if not isinstance(payload, dict) or "command" not in payload:
             return {"cmd_id": cmd_id, "status": "rejected",
                     "reason": "comando non valido: atteso un oggetto JSON", "timestamp": real_ts}
-        return act.apply_command(cmd_id, payload["command"], real_ts)
+        command = payload["command"]
+        issued_by = str(payload.get("issued_by", "manual"))
+        uid = act.device.unit_id
+        if act.device.type == "hvac" and isinstance(command, dict) and uid in self.apartments:
+            if command.get("boost") is True and command.get("mode") != "off":
+                vent_act = self.actuators[f"{uid}.ventilation"]
+                self._pre_boost_vent.setdefault(uid, int(vent_act.declared.get("level", 1)))
+        elif act.device.type == "ventilation" and isinstance(command, dict) and uid in self.apartments:
+            if issued_by in ("tier1", "safety", "emergency"):
+                self._pre_boost_vent.pop(uid, None)
+        ack = act.apply_command(cmd_id, command, real_ts, issued_by=issued_by)
+        if (ack is not None and ack.get("status") == "ok" and act.device.type == "hvac"
+                and isinstance(command, dict) and uid in self.apartments):
+            if act.declared.get("boost") is True and act.declared.get("mode") != "off":
+                vent_act = self.actuators[f"{uid}.ventilation"]
+                if vent_act.last_issued_by not in ("tier1", "safety", "emergency"):
+                    vent_act.declared["level"] = 3
+                    if vent_act.fault != "no_effect" and act.fault != "no_effect":
+                        vent_act.effective["level"] = 3
+            elif command.get("boost") is False or command.get("mode") == "off":
+                if uid in self._pre_boost_vent:
+                    prev_lvl = self._pre_boost_vent.pop(uid)
+                    vent_act = self.actuators[f"{uid}.ventilation"]
+                    s_apt = self.apartments[uid]
+                    if s_apt.fire == 0 and s_apt.gas <= 2.0 and s_apt.co <= 35.0 and vent_act.last_issued_by not in ("tier1", "safety", "emergency"):
+                        vent_act.declared["level"] = prev_lvl
+                        if vent_act.fault != "no_effect":
+                            vent_act.effective["level"] = prev_lvl
+        if uid in self.apartments:
+            self._refresh_apartment_active(uid)
+        return ack
 
     def handle_scenario_control(self, payload: object, real_ts: float) -> ActiveScenario | None:
         if not isinstance(payload, dict):

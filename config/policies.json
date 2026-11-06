@@ -33,6 +33,53 @@
     "noise_anomaly": {
       "spike_threshold": 8.0,
       "threshold": 85.0
+    },
+    "water_leak": {
+      "flow_threshold": 8.0,
+      "unoccupied_flow_threshold": 1.0,
+      "unoccupancy_duration_s": 180,
+      "persistence_s": 180
+    },
+    "hvac_dry": {
+      "enter_rh": 65.0,
+      "target_rh": 55.0,
+      "exit_rh": 55.0,
+      "min_duration_s": 300,
+      "persistence_s": 300
+    },
+    "hvac_filter": {
+      "pm2_5_threshold": 25.0,
+      "pm10_threshold": 50.0,
+      "exit_pm2_5": 15.0,
+      "exit_pm10": 30.0,
+      "outdoor_pollution_factor": 2.5,
+      "persistence_s": 180
+    },
+    "hvac_boost": {
+      "co2_enter_ppm": 1000.0,
+      "co2_exit_ppm": 800.0,
+      "duration_s": 300,
+      "persistence_s": 300
+    },
+    "load_shedding": {
+      "building_power_threshold_w": 18000.0,
+      "recovery_threshold_w": 14000.0,
+      "trigger_building_power_w": 18000.0,
+      "release_building_power_w": 14000.0,
+      "hold_s": 60
+    },
+    "fountain_schedule": {
+      "start_hour": "08:00",
+      "end_hour": "22:00",
+      "rain_cutoff_mm": 10.0,
+      "wind_cutoff_kmh": 45.0,
+      "min_temp_c": 2.0,
+      "frost_cutoff_c": 2.0,
+      "stabilization_s": 60,
+      "restart_stabilization_s": 5.0
+    },
+    "sprinkler": {
+      "hold_after_extinguish_s": 60
     }
   }
 }

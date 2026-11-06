@@ -25,6 +25,8 @@ class ApartmentState:
     extinguishing: bool = False
     light: float = 0.0
     noise: float = 30.0
+    pm2_5: float = 8.0
+    pm10: float = 15.0
 
 
 @dataclass
@@ -42,6 +44,7 @@ class ApartmentInputs:
     siren_on: bool = False
     gas_leak_rate: float = 0.0
     co_rate: float = 0.0
+    water_leak_rate: float = 0.0
 
 
 def _ventilation_level(inp: ApartmentInputs) -> float:
@@ -56,6 +59,22 @@ def _gas_open(inp: ApartmentInputs) -> bool:
     return inp.actuators["gas_valve"]["position"] == "open"
 
 
+def _water_open(inp: ApartmentInputs) -> bool:
+    return inp.actuators.get("water_valve", {}).get("position", "open") == "open"
+
+
+def _boiler_mode(inp: ApartmentInputs) -> str:
+    return inp.actuators.get("boiler", {}).get("mode", "on")
+
+
+def _sprinkler_on(inp: ApartmentInputs) -> bool:
+    return inp.actuators.get("sprinkler", {}).get("state", "off") == "on"
+
+
+def _smart_plug_shed(inp: ApartmentInputs) -> bool:
+    return bool(inp.actuators.get("smart_plug", {}).get("shed", False))
+
+
 def air_changes(inp: ApartmentInputs, p: dict) -> float:
     ach = p["apartment"]["ach"]
     total = ach["infiltration"] + ach["per_ventilation_level"] * _ventilation_level(inp)
@@ -67,6 +86,7 @@ def air_changes(inp: ApartmentInputs, p: dict) -> float:
 def heating_active(s: ApartmentState, inp: ApartmentInputs, p: dict) -> bool:
     hvac = inp.actuators["hvac"]
     return (inp.powered and hvac["mode"] == "heat" and _gas_open(inp)
+            and _boiler_mode(inp) in ("on", "eco")
             and s.temperature < hvac["setpoint"] - p["apartment"]["hvac_deadband_c"])
 
 
@@ -74,6 +94,19 @@ def cooling_active(s: ApartmentState, inp: ApartmentInputs, p: dict) -> bool:
     hvac = inp.actuators["hvac"]
     return (inp.powered and hvac["mode"] == "cool"
             and s.temperature > hvac["setpoint"] + p["apartment"]["hvac_deadband_c"])
+
+
+def drying_active(s: ApartmentState, inp: ApartmentInputs, p: dict) -> bool:
+    hvac = inp.actuators["hvac"]
+    target_rh = float(hvac.get("target_rh", 55.0))
+    return inp.powered and hvac["mode"] == "dry" and s.humidity > target_rh
+
+
+def boiler_active(s: ApartmentState, inp: ApartmentInputs, p: dict) -> bool:
+    if not (inp.powered and _gas_open(inp) and _boiler_mode(inp) in ("on", "eco")):
+        return False
+    hot_water_req = inp.showering > 0 and _water_open(inp)
+    return heating_active(s, inp, p) or hot_water_req
 
 
 def _first_order(x: float, source_h: float, rate_h: float, x_out: float, dt: float) -> float:
@@ -95,7 +128,7 @@ def _db_sum(levels: list[float]) -> float:
 def step_apartment_air(s: ApartmentState, inp: ApartmentInputs, dt: float, p: dict) -> None:
     a = p["apartment"]
     out = inp.outdoor
-    heating, cooling = heating_active(s, inp, p), cooling_active(s, inp, p)
+    heating, cooling, drying = heating_active(s, inp, p), cooling_active(s, inp, p), drying_active(s, inp, p)
     ach = air_changes(inp, p)
     blinds = inp.actuators["blinds"]["position"] / 100
 
@@ -109,7 +142,8 @@ def step_apartment_air(s: ApartmentState, inp: ApartmentInputs, dt: float, p: di
     setpoint = inp.actuators["hvac"]["setpoint"]
     hvac_step = a["hvac_rate_c_h"] * dt / 3600
     if heating:
-        t = max(t, min(setpoint, s.temperature + hvac_step))
+        eco_mult = a.get("boiler", {}).get("eco_factor", 0.7) if _boiler_mode(inp) == "eco" else 1.0
+        t = max(t, min(setpoint, s.temperature + hvac_step * eco_mult))
     elif cooling:
         t = min(t, max(setpoint, s.temperature - hvac_step))
     s.temperature = t
@@ -118,18 +152,31 @@ def step_apartment_air(s: ApartmentState, inp: ApartmentInputs, dt: float, p: di
     g_h = inp.people * a["co2_per_person_ppm_h"] * (a["co2_reference_volume_m3"] / inp.volume_m3)
     s.co2 = _first_order(s.co2, g_h, ach, a["co2_outdoor_ppm"], dt)
 
-    # Humidity: people, showers and cooking as sources, air changes toward outdoor, cooling dries.
+    # Humidity: people, showers and cooking as sources, air changes toward outdoor, cooling/dry removes moisture.
     h = a["humidity"]
     shower_h = a["water"]["shower_min"] / 60
     meal_h = _meal_duration_h(a["meals"])
-    src_h = h["per_person_h"] * inp.people + h["shower_points"] / shower_h * inp.showering
-    if inp.cooking:
+    effective_showering = inp.showering if _water_open(inp) else 0
+    effective_cooking = inp.cooking and not _smart_plug_shed(inp)
+    src_h = h["per_person_h"] * inp.people + h["shower_points"] / shower_h * effective_showering
+    if effective_cooking:
         src_h += h["cooking_points"] / meal_h
     outdoor_rh_inside = out.humidity * _psat_hpa(out.temperature) / _psat_hpa(s.temperature)
     hum = _first_order(s.humidity, src_h, ach, min(100.0, outdoor_rh_inside), dt)
     if cooling:
         hum -= h["cooling_removal_h"] * dt / 3600
+    elif drying:
+        dry_rate = h.get("dry_removal_h", 8.0)
+        target_rh = float(inp.actuators["hvac"].get("target_rh", 55.0))
+        hum = max(target_rh, hum - dry_rate * dt / 3600)
     s.humidity = min(100.0, max(0.0, hum))
+
+    # Particulate matter (PM2.5 and PM10): dC/dt = ACH * (C_out - C_in) - k_filter * C_in
+    hvac = inp.actuators["hvac"]
+    filter_lvl = int(hvac.get("filter_level", 0)) if (inp.powered and hvac.get("mode", "off") != "off" and s.fire == 0) else 0
+    k_filter = a.get("pm", {}).get("filter_removal_per_level_h", 1.2) * filter_lvl
+    s.pm2_5 = max(0.0, _first_order(s.pm2_5, ach * out.pm2_5, ach + k_filter, 0.0, dt))
+    s.pm10 = max(0.0, _first_order(s.pm10, ach * out.pm10, ach + k_filter, 0.0, dt))
 
     # Light and noise.
     lights = inp.actuators["lights"]["level"] if inp.powered else 0
@@ -165,7 +212,10 @@ def _oxygenated(inp: ApartmentInputs) -> bool:
 def step_apartment_hazards(s: ApartmentState, inp: ApartmentInputs, dt: float, p: dict) -> None:
     f = p["fire"]
     ach = air_changes(inp, p)
-    boiler_on = heating_active(s, inp, p) or inp.showering > 0
+    boiler_on = boiler_active(s, inp, p)
+
+    if _sprinkler_on(inp) and s.fire > 0:
+        s.extinguishing = True
 
     # Fire intensity: exact logistic growth, or exponential decay while being extinguished.
     if s.extinguishing:

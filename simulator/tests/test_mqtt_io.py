@@ -51,7 +51,7 @@ def test_on_connect_subscribes_and_publishes_retained(service, client):
     assert {s[0] for s in client.subscriptions} == {"Complex/cmd/#", "Complex/control/#"}
     retained = {p.topic for p in client.published if p.retain}
     assert {"Complex/status/simulator", "Complex/model", "Complex/clock", "Complex/scenarios"} <= retained
-    assert len([t for t in retained if t.startswith("Complex/state/")]) == 283
+    assert len([t for t in retained if t.startswith("Complex/state/")]) == 417
 
 
 def test_on_connect_republishes_after_reconnect(service, client):
@@ -80,7 +80,7 @@ def test_tick_publishes_readings_on_sampling_boundary(service, client):
     for ts in range(100, 111):
         service.tick(float(ts))
     raw = [p for p in client.published if p.topic.startswith("Complex/raw/")]
-    assert len(raw) in (414, 828) and all(p.qos == 0 and not p.retain for p in raw)
+    assert len(raw) in (478, 956) and all(p.qos == 0 and not p.retain for p in raw)
 
 
 def test_scenario_control_publishes_scenarios(service, client):

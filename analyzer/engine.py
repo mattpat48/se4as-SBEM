@@ -13,6 +13,7 @@ class AnalyzerEngine:
         self.current_state = defaultdict(lambda: defaultdict(dict))
         self.health_state = defaultdict(lambda: defaultdict(dict))
         self.active_risks = defaultdict(lambda: defaultdict(set))
+        self.high_water_ticks = defaultdict(lambda: defaultdict(int))
         self.initialized_units = set()
         self.last_analysis_time = 0
 
@@ -31,9 +32,16 @@ class AnalyzerEngine:
         
         # Store latest valid state (or suspect for emergency sensors per safety principle D17)
         quality = payload.get("quality", "ok")
-        if quality == "ok" or (quality == "suspect" and typ in ("smoke", "gas", "co", "seismic")):
+        if quality == "ok" or (quality == "suspect" and typ in ("smoke", "gas", "co", "seismic", "water_flow")):
             if "value" in payload:
-                self.current_state[area][unit_id][typ] = payload["value"]
+                val = payload["value"]
+                self.current_state[area][unit_id][typ] = val
+                if typ == "water_flow":
+                    if float(val) >= 8.0:
+                        self.high_water_ticks[area][unit_id] += 1
+                    else:
+                        self.high_water_ticks[area][unit_id] = 0
+                    self.current_state[area][unit_id]["_high_water_ticks"] = self.high_water_ticks[area][unit_id]
             elif payload.get("kind") == "actuator":
                 self.current_state[area][unit_id][typ] = payload
 
@@ -70,7 +78,7 @@ class AnalyzerEngine:
                         
                         sensor_snapshot = {
                             k: v for k, v in sensors.items()
-                            if isinstance(v, (int, float))
+                            if isinstance(v, (int, float)) and not k.startswith("_")
                         }
                         payload = {
                             "area": area,
@@ -103,7 +111,7 @@ class AnalyzerEngine:
                 prev_risks = set(self.active_risks[area][unit_id])
                 if (area, unit_id) not in self.initialized_units:
                     self.initialized_units.add((area, unit_id))
-                    prev_risks |= {"fire", "gas_co_leak"} if area != "park" else {"earthquake"}
+                    prev_risks |= {"fire", "gas_co_leak", "water_leak"} if area != "park" else {"earthquake"}
                 for cleared_name in (prev_risks - current_risk_names):
                     clear_payload = {
                         "area": area,
@@ -126,7 +134,13 @@ class AnalyzerEngine:
                 }
                 client.publish(f"Complex/analysis/{area}/aggregate/comfort", json.dumps(payload), retain=True)
                 
-            if area_risks:
+            if area_risks or getattr(self, "_area_had_risks", set()) & {area}:
+                if not hasattr(self, "_area_had_risks"):
+                    self._area_had_risks = set()
+                if area_risks:
+                    self._area_had_risks.add(area)
+                else:
+                    self._area_had_risks.discard(area)
                 payload = {
                     "area": area,
                     "active_risks": area_risks,

@@ -19,6 +19,7 @@ SCENARIOS: dict[str, dict] = {
     "fire":           {"target": "apartment", "params": {}},
     "gas_leak":       {"target": "apartment", "params": {"rate": 2}},
     "co_poisoning":   {"target": "apartment", "params": {"rate": 30}},
+    "water_leak":     {"target": "apartment", "params": {"rate": 12.0, "rate_l_min": None}},
     "earthquake":     {"target": "complex", "params": {"magnitude": 5.8, "duration_s": 30}},
     "heatwave":       {"target": "complex", "params": {"delta": 10, "days": 3}},
     "cold_wave":      {"target": "complex", "params": {"delta": -10, "days": 3}},
@@ -54,6 +55,7 @@ class Effects:
     appliances_max: bool = False
     gas_leaks: dict[str, float] = field(default_factory=dict)
     co_sources: dict[str, float] = field(default_factory=dict)
+    water_leaks: dict[str, float] = field(default_factory=dict)
     burning: set[str] = field(default_factory=set)
 
 
@@ -98,7 +100,7 @@ class ScenarioManager:
             elif key == "targets":
                 if not (isinstance(value, list) and value and all(t in self._apartments for t in value)):
                     raise ScenarioError(f"parametro non valido: {key}")
-            elif not _is_number(value) or (key in ("duration_s", "days", "factor", "rate", "drift_rate",
+            elif not _is_number(value) or (key in ("duration_s", "days", "factor", "rate", "rate_l_min", "drift_rate",
                                                    "gas_after_min", "fire_after_min") and value < 0):
                 raise ScenarioError(f"parametro non valido: {key}")
         params = {k: v for k, v in defaults.items() if v is not None and v is not REQUIRED}
@@ -149,6 +151,9 @@ class ScenarioManager:
                 e.gas_leaks[sc.target] = e.gas_leaks.get(sc.target, 0.0) + p["rate"]
             elif name == "co_poisoning":
                 e.co_sources[sc.target] = e.co_sources.get(sc.target, 0.0) + p["rate"]
+            elif name == "water_leak":
+                leak_r = p.get("rate_l_min") if p.get("rate_l_min") is not None else p.get("rate", 12.0)
+                e.water_leaks[sc.target] = e.water_leaks.get(sc.target, 0.0) + float(leak_r)
             elif name == "earthquake":
                 if elapsed < p["duration_s"]:
                     quake.append(p["magnitude"])

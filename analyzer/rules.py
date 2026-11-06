@@ -21,19 +21,30 @@ def calculate_comfort(sensors):
         score += thermal
         components += 1
         
-    # 2. Indoor Air Quality (IAQ) (CO2, PM2.5)
-    if "co2" in sensors:
-        co2 = sensors["co2"]
+    # 2. Indoor Air Quality (IAQ) (CO2, PM2.5, PM10)
+    if "co2" in sensors or "pm2_5" in sensors or "pm10" in sensors:
+        co2 = sensors.get("co2", 500.0)
         # Ideal: < 800ppm. Poor > 1500ppm
         if co2 < 800:
-            iaq = 100
+            co2_score = 100.0
         else:
-            iaq = max(0, 100 - ((co2 - 800) / 10))
-            
+            co2_score = max(0.0, 100.0 - ((co2 - 800.0) / 10.0))
+
+        if "pm2_5" in sensors or "pm10" in sensors:
+            pm25 = float(sensors.get("pm2_5", 8.0))
+            pm10 = float(sensors.get("pm10", 15.0))
+            pm25_pen = max(0.0, (pm25 - 15.0) * 1.5)
+            pm10_pen = max(0.0, (pm10 - 30.0) * 0.8)
+            pm_score = max(0.0, 100.0 - max(pm25_pen, pm10_pen))
+            details["pm_iaq"] = pm_score
+            iaq = min(co2_score, pm_score)
+        else:
+            iaq = co2_score
+
         details["iaq"] = iaq
         score += iaq
         components += 1
-        
+
     # 3. Acoustic Comfort (Noise)
     if "noise_level" in sensors:
         noise = sensors["noise_level"]
@@ -88,7 +99,11 @@ def evaluate_risks(sensors, model):
         risks.append({
             "name": "fire",
             "severity": severity,
-            "details": {"temperature": temp, "smoke": smoke}
+            "details": {
+                "temperature": temp,
+                "smoke": smoke,
+                "confirmed": bool(smoke > 2 or temp > 55),
+            }
         })
             
     # 2. Gas/CO Leak: High CO levels + Gas detector activation
@@ -109,7 +124,36 @@ def evaluate_risks(sensors, model):
             "details": {"co_ppm": co, "gas_lel": gas}
         })
 
-    # 3. Seismic / Earthquake Risk (Outdoor / Complex level)
+    # 3. Water Leak Risk: Anomalous domestic water flow (unoccupied flow, pipe burst, cold-water leak without shower, or sustained >10 L/min flow)
+    water_flow = float(sensors.get("water_flow", 0.0))
+    occupancy = sensors.get("occupancy")
+    gas_flow = float(sensors.get("gas_flow", 0.0))
+    high_ticks = int(sensors.get("_high_water_ticks", 0))
+
+    unoccupied_leak = (occupancy is not None and float(occupancy) <= 0.0 and water_flow >= 1.0)
+    burst_leak = (water_flow >= 11.5)
+    sustained_over_shower = (water_flow > 10.0 and high_ticks >= 3)
+    cold_pipe_leak = (water_flow >= 8.0 and gas_flow < 0.4)
+    prolonged_shower_leak = (water_flow >= 8.0 and high_ticks >= 60)
+
+    if unoccupied_leak or burst_leak or sustained_over_shower or cold_pipe_leak or prolonged_shower_leak:
+        if water_flow >= 12.0 or (unoccupied_leak and water_flow >= 8.0):
+            severity = 90
+        elif water_flow >= 8.0:
+            severity = 80
+        else:
+            severity = 65
+        risks.append({
+            "name": "water_leak",
+            "severity": severity,
+            "details": {
+                "water_flow": water_flow,
+                "occupancy": occupancy if occupancy is not None else -1,
+                "unoccupied": bool(unoccupied_leak),
+            }
+        })
+
+    # 4. Seismic / Earthquake Risk (Outdoor / Complex level)
     seismic = sensors.get("seismic", 0)
     if seismic >= 3.5:
         severity = min(100, max(50, int(seismic * 15)))

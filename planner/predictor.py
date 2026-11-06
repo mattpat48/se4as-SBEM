@@ -83,11 +83,20 @@ def _parse_sim_time(sim_time_str):
 
 
 DEFAULT_ACTUATORS = {
-    "hvac": {"mode": "off", "setpoint": 22},
+    "hvac": {
+        "mode": "off",
+        "setpoint": 22,
+        "target_rh": 55,
+        "filter_level": 0,
+        "boost": False,
+        "boost_duration_s": 300,
+    },
     "ventilation": {"level": 1},
     "window": {"position": "closed"},
     "blinds": {"position": 100},
     "lights": {"level": 0},
+    "boiler": {"mode": "on"},
+    "smart_plug": {"shed": False},
 }
 
 DEFAULT_WEATHER = {
@@ -194,8 +203,14 @@ class SurrogateTransitionModel:
         blinds_frac = float(act["blinds"]["position"]) / 100.0
         hvac_mode = act["hvac"]["mode"]
         setpoint = float(act["hvac"]["setpoint"])
+        boiler_mode = act.get("boiler", {}).get("mode", "on")
 
-        heat_on = 1.0 if (hvac_mode == "heat" and t_in < setpoint - 0.5) else 0.0
+        if boiler_mode == "off":
+            heat_on = 0.0
+        elif boiler_mode == "eco":
+            heat_on = 0.7 if (hvac_mode == "heat" and t_in < setpoint - 0.5) else 0.0
+        else:
+            heat_on = 1.0 if (hvac_mode == "heat" and t_in < setpoint - 0.5) else 0.0
         cool_on = 1.0 if (hvac_mode == "cool" and t_in > setpoint + 0.5) else 0.0
 
         dt_out = t_out - t_in
@@ -326,6 +341,9 @@ class SurrogateTransitionModel:
         if "humidity" in prev_state and "humidity" in curr_state:
             rate_h = (float(curr_state["humidity"]) - float(prev_state["humidity"])) / dt_h
             if abs(rate_h) < 60.0:
+                act_norm = normalize_actuators(action)
+                if act_norm["hvac"]["mode"] == "dry" and float(prev_state["humidity"]) > float(act_norm["hvac"].get("target_rh", 55)):
+                    rate_h += 8.0
                 phi_h = self.features_humidity(prev_state, action, weather)
                 self.A_H = gamma * self.A_H + w_sample * np.outer(phi_h, phi_h)
                 self.b_H = gamma * self.b_H + w_sample * phi_h * rate_h
@@ -350,15 +368,23 @@ class SurrogateTransitionModel:
             "humidity": float(state.get("humidity", 50.0)),
             "co2": float(state.get("co2", 500.0)),
             "occupancy": float(state.get("occupancy", 1.0)),
+            "pm2_5": float(state.get("pm2_5", 8.0)),
+            "pm10": float(state.get("pm10", 15.0)),
         }
         w = {**DEFAULT_WEATHER, **(weather or {})}
         act = normalize_actuators(action)
 
         rem_s = max(0.0, float(horizon_s))
         substep_s = 120.0  # 2-minute substeps for accurate exponential relaxation
+        elapsed_s = 0.0
 
         hvac_mode = act["hvac"]["mode"]
         setpoint = float(act["hvac"]["setpoint"])
+        target_rh = float(act["hvac"].get("target_rh", 55))
+        filt_lvl = int(act["hvac"].get("filter_level", 0)) if hvac_mode != "off" else 0
+        boost_enabled = bool(act["hvac"].get("boost", False)) and hvac_mode != "off"
+        boost_dur_s = float(act["hvac"].get("boost_duration_s", 300))
+        boiler_mode = act.get("boiler", {}).get("mode", "on")
         initial_temp = cur["temperature"]
 
         while rem_s > 1e-6:
@@ -366,11 +392,17 @@ class SurrogateTransitionModel:
             dt_h = step_s / 3600.0
             rem_s -= step_s
 
-            phi_t = self.features_temp(cur, act, w)
+            act_sub = act
+            if boost_enabled and elapsed_s < boost_dur_s:
+                act_sub = copy.deepcopy(act)
+                act_sub["ventilation"]["level"] = 3
+            elapsed_s += step_s
+
+            phi_t = self.features_temp(cur, act_sub, w)
             d_temp = float(np.dot(self.theta_T, phi_t)) * dt_h
             next_temp = cur["temperature"] + d_temp
             # HVAC thermostat deadband clamp so active heating/cooling holds at setpoint band
-            if hvac_mode == "heat":
+            if hvac_mode == "heat" and boiler_mode != "off":
                 target_heat = setpoint - 0.5
                 if initial_temp < setpoint and cur["temperature"] <= target_heat and next_temp > target_heat:
                     next_temp = min(setpoint, next_temp)
@@ -383,17 +415,35 @@ class SurrogateTransitionModel:
                 elif cur["temperature"] <= target_cool and next_temp > target_cool:
                     next_temp = target_cool
 
-            phi_c = self.features_co2(cur, act, w)
+            phi_c = self.features_co2(cur, act_sub, w)
             d_co2 = float(np.dot(self.theta_C, phi_c)) * dt_h
             next_co2 = max(400.0, min(5000.0, cur["co2"] + d_co2))
 
-            phi_h = self.features_humidity(cur, act, w)
+            phi_h = self.features_humidity(cur, act_sub, w)
             d_hum = float(np.dot(self.theta_H, phi_h)) * dt_h
+            if hvac_mode == "dry" and cur["humidity"] > target_rh:
+                dry_delta = -8.0 * dt_h
+                if cur["humidity"] + d_hum + dry_delta < target_rh:
+                    d_hum = target_rh - cur["humidity"]
+                else:
+                    d_hum += dry_delta
             next_hum = max(0.0, min(100.0, cur["humidity"] + d_hum))
+
+            # Indoor PM2.5 / PM10 mass balance: outdoor exchange vs HVAC filtration
+            win_open_sub = act_sub["window"]["position"] == "open"
+            vmc_sub = float(act_sub["ventilation"]["level"])
+            ach = 0.3 + (4.0 if win_open_sub else 0.0) + 0.5 * vmc_sub
+            k_filt = 1.2 * filt_lvl
+            pm25_out = float(w.get("pm2_5", 8.0))
+            pm10_out = float(w.get("pm10", 15.0))
+            next_pm25 = max(0.0, cur["pm2_5"] + (ach * (pm25_out - cur["pm2_5"]) - k_filt * cur["pm2_5"]) * dt_h)
+            next_pm10 = max(0.0, cur["pm10"] + (ach * (pm10_out - cur["pm10"]) - k_filt * cur["pm10"]) * dt_h)
 
             cur["temperature"] = next_temp
             cur["co2"] = next_co2
             cur["humidity"] = next_hum
+            cur["pm2_5"] = next_pm25
+            cur["pm10"] = next_pm10
 
         # Predict secondary indoor comfort variables (light & noise)
         blinds_frac = float(act["blinds"]["position"]) / 100.0
@@ -412,6 +462,8 @@ class SurrogateTransitionModel:
             "temperature": round(cur["temperature"], 3),
             "humidity": round(cur["humidity"], 3),
             "co2": round(cur["co2"], 2),
+            "pm2_5": round(cur["pm2_5"], 2),
+            "pm10": round(cur["pm10"], 2),
             "light": round(pred_light, 1),
             "noise_level": round(pred_noise, 2),
             "occupancy": cur["occupancy"],
@@ -520,16 +572,39 @@ def build_candidate_plans(current_actuators: dict | None = None) -> list[dict]:
     """Generate the discrete candidate adaptation plan set A for an apartment."""
     cur = normalize_actuators(current_actuators)
     cur_lights = cur["lights"]["level"]
+    cur_boiler = cur["boiler"]["mode"]
+    cur_shed = cur["smart_plug"]["shed"]
 
-    def plan(name: str, hvac_mode: str, setpoint: int, vmc: int, window: str, blinds: int) -> dict:
+    def plan(
+        name: str,
+        hvac_mode: str,
+        setpoint: int,
+        vmc: int,
+        window: str,
+        blinds: int,
+        target_rh: int = 55,
+        filter_level: int = 0,
+        boost: bool = False,
+        boost_duration_s: int = 300,
+        boiler_mode: str | None = None,
+    ) -> dict:
         return {
             "name": name,
             "actuators": {
-                "hvac": {"mode": hvac_mode, "setpoint": setpoint},
+                "hvac": {
+                    "mode": hvac_mode,
+                    "setpoint": setpoint,
+                    "target_rh": target_rh,
+                    "filter_level": filter_level,
+                    "boost": boost,
+                    "boost_duration_s": boost_duration_s,
+                },
                 "ventilation": {"level": vmc},
                 "window": {"position": window},
                 "blinds": {"position": blinds},
                 "lights": {"level": cur_lights},
+                "boiler": {"mode": boiler_mode if boiler_mode is not None else cur_boiler},
+                "smart_plug": {"shed": cur_shed},
             },
         }
 
@@ -539,16 +614,22 @@ def build_candidate_plans(current_actuators: dict | None = None) -> list[dict]:
             "actuators": copy.deepcopy(cur),
         },
         plan("eco_idle", "off", 22, 1, "closed", 100),
-        plan("unoccupied_eco", "off", 22, 0, "closed", 50),
+        plan("unoccupied_eco", "off", 22, 0, "closed", 50, boiler_mode="eco"),
         plan("passive_cooling", "off", 22, 1, "open", 50),
         plan("natural_air_flush", "off", 22, 2, "open", 100),
         plan("solar_shading", "off", 22, 1, "closed", 20),
         plan("active_cooling", "cool", 22, 1, "closed", 30),
         plan("active_cooling_vent", "cool", 22, 3, "closed", 30),
-        plan("active_heating", "heat", 23, 1, "closed", 100),
-        plan("active_heating_vent", "heat", 23, 3, "closed", 100),
+        plan("active_heating", "heat", 23, 1, "closed", 100, boiler_mode="on"),
+        plan("active_heating_vent", "heat", 23, 3, "closed", 100, boiler_mode="on"),
         plan("ventilation_boost", "off", 22, 3, "closed", 100),
         plan("weather_shield", "off", 22, 0, "closed", 10),
+        # Extended HVAC & IAQ intervention plans (dehumidification, filtration, combined VMC+filtration)
+        plan("dehumidify", "dry", 22, 1, "closed", 100, target_rh=55),
+        plan("air_filtration", "fan", 22, 1, "closed", 100, filter_level=2),
+        plan("co2_boost_filtered", "fan", 22, 2, "closed", 100, filter_level=3, boost=True, boost_duration_s=300),
+        plan("cooling_filtered", "cool", 22, 1, "closed", 30, filter_level=2),
+        plan("heating_filtered", "heat", 23, 1, "closed", 100, filter_level=2, boiler_mode="on"),
     ]
     return candidates
 
@@ -561,6 +642,8 @@ def compute_comfort_score(pred_state: dict, action: dict, weather: dict | None =
     temp = float(pred_state.get("temperature", 22.5))
     hum = float(pred_state.get("humidity", 50.0))
     co2 = float(pred_state.get("co2", 500.0))
+    pm25_in = float(pred_state.get("pm2_5", 8.0))
+    pm10_in = float(pred_state.get("pm10", 15.0))
     noise = float(pred_state.get("noise_level", 35.0))
     light = float(pred_state.get("light", 300.0))
 
@@ -574,12 +657,21 @@ def compute_comfort_score(pred_state: dict, action: dict, weather: dict | None =
 
     hum_score = max(0.0, 1.0 - abs(hum - 50.0) * 0.015)
     thermal = 0.85 * temp_score + 0.15 * hum_score
+    # When temperature is comfortable (19.5..25 C) but humidity is elevated (> 60%),
+    # excess moisture/muggy air becomes the primary thermal discomfort driver
+    if 19.5 <= temp <= 25.0 and hum > 60.0:
+        thermal = max(0.0, thermal - (hum - 60.0) * 0.025)
 
-    # 2. IAQ comfort in [0, 1]: ideal <= 750 ppm, poor >= 1500 ppm
+    # 2. IAQ comfort in [0, 1]: CO2 + indoor particulate (PM2.5 & PM10)
     if co2 <= 750.0:
-        iaq = 1.0
+        co2_iaq = 1.0
     else:
-        iaq = max(0.0, 1.0 - (co2 - 750.0) / 750.0)
+        co2_iaq = max(0.0, 1.0 - (co2 - 750.0) / 750.0)
+
+    pm25_score = 1.0 if pm25_in <= 15.0 else max(0.0, 1.0 - (pm25_in - 15.0) / 45.0)
+    pm10_score = 1.0 if pm10_in <= 30.0 else max(0.0, 1.0 - (pm10_in - 30.0) / 70.0)
+    pm_iaq = min(pm25_score, pm10_score)
+    iaq = min(co2_iaq, pm_iaq)
 
     # 3. Acoustic comfort in [0, 1]
     if noise <= 42.0:
@@ -601,6 +693,8 @@ def compute_comfort_score(pred_state: dict, action: dict, weather: dict | None =
     win_open = act["window"]["position"] == "open"
     vmc_level = int(act["ventilation"]["level"])
     blinds_pos = float(act["blinds"]["position"])
+    hvac_mode = act["hvac"]["mode"]
+    filt_lvl = int(act["hvac"].get("filter_level", 0)) if hvac_mode != "off" else 0
 
     rain = float(w.get("rain_level", 0.0))
     wind = float(w.get("wind_speed", 0.0))
@@ -619,8 +713,9 @@ def compute_comfort_score(pred_state: dict, action: dict, weather: dict | None =
             weather_penalty += min(0.40, (12.0 - t_out) * 0.03)
 
     if vmc_level > 0 and (pm10 > 50.0 or pm2_5 > 25.0):
-        # High outdoor pollution: drawing unconditioned air via VMC degrades IAQ
-        weather_penalty += 0.06 * vmc_level
+        # High outdoor pollution: drawing unconditioned air via VMC degrades IAQ unless scrubbed by HVAC filter
+        filt_mitigation = min(1.0, filt_lvl / 3.0)
+        weather_penalty += 0.06 * vmc_level * (1.0 - 0.75 * filt_mitigation)
 
     if wind > 55.0 and blinds_pos > 30.0:
         # Storm protection: exposed blinds risk damage in high wind
@@ -640,6 +735,8 @@ def compute_comfort_score(pred_state: dict, action: dict, weather: dict | None =
     details = {
         "thermal": round(thermal, 4),
         "iaq": round(iaq, 4),
+        "pm_iaq": round(pm_iaq, 4),
+        "humidity": round(hum_score, 4),
         "acoustic": round(acoustic, 4),
         "visual": round(visual, 4),
         "weather_penalty": round(weather_penalty, 4),
@@ -653,6 +750,7 @@ def estimate_action_power(action: dict, current_state: dict | None = None) -> fl
     hvac_mode = act["hvac"]["mode"]
     setpoint = float(act["hvac"]["setpoint"])
     t_in = float((current_state or {}).get("temperature", 22.0))
+    h_in = float((current_state or {}).get("humidity", 50.0))
 
     power_w = 0.0
     if hvac_mode == "cool":
@@ -660,7 +758,19 @@ def estimate_action_power(action: dict, current_state: dict | None = None) -> fl
         power_w += 1500.0 if t_in > setpoint + 0.5 else 300.0
     elif hvac_mode == "heat":
         # Gas boiler + circulation pump: ~1100 W equivalent resource cost when actively heating (T < setpoint - 0.5)
-        power_w += 1100.0 if t_in < setpoint - 0.5 else 250.0
+        boiler_mode = act.get("boiler", {}).get("mode", "on")
+        if boiler_mode != "off":
+            eco_mult = 0.7 if boiler_mode == "eco" else 1.0
+            power_w += (1100.0 * eco_mult) if t_in < setpoint - 0.5 else (250.0 * eco_mult)
+    elif hvac_mode == "dry":
+        target_rh = float(act["hvac"].get("target_rh", 55))
+        power_w += 400.0 if h_in > target_rh else 100.0
+    elif hvac_mode == "fan":
+        power_w += 60.0
+
+    if hvac_mode != "off":
+        filt_lvl = int(act["hvac"].get("filter_level", 0))
+        power_w += 15.0 * filt_lvl
 
     vmc_level = int(act["ventilation"]["level"])
     power_w += 30.0 * vmc_level
@@ -680,9 +790,16 @@ def compute_actuator_wear(action: dict, current_actuators: dict | None = None) -
 
     wear = 0.0
     if target["hvac"]["mode"] != curr["hvac"]["mode"]:
-        wear += 0.45
+        if target["hvac"]["mode"] in ("dry", "fan") and curr["hvac"]["mode"] == "off":
+            wear += 0.18
+        else:
+            wear += 0.45
     elif abs(float(target["hvac"]["setpoint"]) - float(curr["hvac"]["setpoint"])) >= 1.0:
         wear += 0.15
+
+    filt_diff = abs(int(target["hvac"].get("filter_level", 0)) - int(curr["hvac"].get("filter_level", 0)))
+    if filt_diff > 0:
+        wear += 0.06 * (filt_diff / 3.0)
 
     if target["window"]["position"] != curr["window"]["position"]:
         wear += 0.25

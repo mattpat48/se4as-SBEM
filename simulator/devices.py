@@ -58,7 +58,7 @@ def _is_number(v: object) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def validate_command(atype: ActuatorType, command: object) -> str | None:
+def validate_command(atype: ActuatorType, command: object, current_state: dict | None = None) -> str | None:
     """Return an Italian rejection reason, or None when the command is valid."""
     if not isinstance(command, dict):
         return "comando non valido: atteso un oggetto JSON"
@@ -84,6 +84,14 @@ def validate_command(atype: ActuatorType, command: object) -> str | None:
         elif rule.get("bool"):
             if not isinstance(value, bool):
                 return f"{key} deve essere true/false"
+    if atype.name == "hvac":
+        base_mode = (current_state or atype.default).get("mode", "off")
+        resulting_mode = command.get("mode", base_mode)
+        if resulting_mode == "off":
+            if command.get("boost") is True:
+                return "combinazione non valida: boost non ammesso con mode 'off'"
+            if int(command.get("filter_level", 0)) > 0:
+                return "combinazione non valida: filter_level non ammesso con mode 'off'"
     return None
 
 
@@ -95,6 +103,9 @@ class ActuatorDevice:
         self.declared: dict = copy.deepcopy(self._default)
         self.effective: dict = copy.deepcopy(self._default)
         self.fault: str | None = None
+        self.boost_remaining_s: float = 0.0
+        self._last_boost_cmd_id: str | None = None
+        self.last_issued_by: str = "default"
 
     def set_fault(self, mode: str) -> None:
         if mode not in ACTUATOR_FAULTS:
@@ -105,22 +116,53 @@ class ActuatorDevice:
         self.fault = None
         self.effective = copy.deepcopy(self.declared)
 
-    def apply_command(self, cmd_id: str | None, command: object, real_ts: float) -> dict | None:
+    def apply_command(self, cmd_id: str | None, command: object, real_ts: float,
+                      issued_by: str = "manual") -> dict | None:
         if self.fault == "no_ack":
             return None
-        reason = validate_command(self.atype, command)
+        reason = validate_command(self.atype, command, self.declared)
         if reason is not None:
             return {"cmd_id": cmd_id, "status": "rejected", "reason": reason, "timestamp": real_ts}
         changes = dict(command)
         if changes.pop("clear", False) is True:
             self.declared = {k: self._default[k] for k in self._default}
+        if self.device.type == "hvac":
+            if changes.get("mode") == "off":
+                self.declared["filter_level"] = 0
+                self.declared["boost"] = False
+                self.boost_remaining_s = 0.0
+                self._last_boost_cmd_id = None
+            if changes.get("boost") is True:
+                if not (cmd_id is not None and cmd_id == self._last_boost_cmd_id and self.boost_remaining_s > 0):
+                    dur = int(changes.get("boost_duration_s", self.declared.get("boost_duration_s", 300)))
+                    self.boost_remaining_s = float(dur)
+                    self._last_boost_cmd_id = cmd_id
+            elif changes.get("boost") is False:
+                self.boost_remaining_s = 0.0
+                self._last_boost_cmd_id = None
         for key, value in changes.items():
             rule = self.atype.commands[key]
             self.declared[key] = int(value) if rule.get("integer") else value
+        self.last_issued_by = issued_by or "manual"
         if self.fault != "no_effect":
             self.effective = copy.deepcopy(self.declared)
         return {"cmd_id": cmd_id, "status": "ok", "state": copy.deepcopy(self.declared), "timestamp": real_ts}
 
+    def step_timer(self, sim_dt: float) -> bool:
+        """Advance simulated timers (e.g. HVAC boost). Returns True when a boost timer just expired."""
+        if self.device.type == "hvac" and self.boost_remaining_s > 0 and sim_dt > 0:
+            self.boost_remaining_s = max(0.0, self.boost_remaining_s - sim_dt)
+            if self.boost_remaining_s == 0.0:
+                self.declared["boost"] = False
+                if self.fault != "no_effect":
+                    self.effective["boost"] = False
+                self._last_boost_cmd_id = None
+                return True
+        return False
+
     def state_message(self, real_ts: float, sim_time: str, power_w: float) -> dict:
-        return {"device_id": self.device.device_id, "state": copy.deepcopy(self.declared),
+        st = copy.deepcopy(self.declared)
+        if self.device.type == "hvac" and self.boost_remaining_s > 0:
+            st["boost_remaining_s"] = round(self.boost_remaining_s, 1)
+        return {"device_id": self.device.device_id, "state": st,
                 "power_w": power_w, "timestamp": real_ts, "sim_time": sim_time}

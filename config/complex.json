@@ -33,9 +33,23 @@
 
     "hvac": {
       "kind": "actuator",
-      "commands": {"mode": {"enum": ["off", "heat", "cool"]}, "setpoint": {"min": 16, "max": 30}},
-      "default": {"mode": "off", "setpoint": 21},
-      "power_w": {"by": "mode", "map": {"off": 0, "heat": 100, "cool": 1500}},
+      "commands": {
+        "mode": {"enum": ["off", "heat", "cool", "dry", "fan"]},
+        "setpoint": {"min": 16, "max": 30},
+        "target_rh": {"min": 40, "max": 65},
+        "filter_level": {"min": 0, "max": 3, "integer": true},
+        "boost": {"bool": true},
+        "boost_duration_s": {"min": 1, "max": 1800, "integer": true}
+      },
+      "default": {
+        "mode": "off",
+        "setpoint": 21,
+        "target_rh": 55,
+        "filter_level": 0,
+        "boost": false,
+        "boost_duration_s": 300
+      },
+      "power_w": {"by": "mode", "map": {"off": 0, "heat": 100, "cool": 1500, "dry": 400, "fan": 60}, "filter_per_unit": 15},
       "essential": false
     },
     "ventilation": {
@@ -86,6 +100,41 @@
       "default": {"message": "", "level": "info"},
       "power_w": {"const": 5},
       "essential": true
+    },
+    "sprinkler": {
+      "kind": "actuator",
+      "commands": {"state": {"enum": ["on", "off"]}},
+      "default": {"state": "off"},
+      "power_w": {"const": 0},
+      "essential": true
+    },
+    "entrance_lock": {
+      "kind": "actuator",
+      "commands": {"mode": {"enum": ["locked", "unlocked", "hold_open"]}},
+      "default": {"mode": "locked"},
+      "power_w": {"by": "mode", "map": {"locked": 15, "unlocked": 0, "hold_open": 0}},
+      "essential": true
+    },
+    "water_valve": {
+      "kind": "actuator",
+      "commands": {"position": {"enum": ["open", "closed"]}},
+      "default": {"position": "open"},
+      "power_w": {"const": 0},
+      "essential": true
+    },
+    "boiler": {
+      "kind": "actuator",
+      "commands": {"mode": {"enum": ["off", "eco", "on"]}},
+      "default": {"mode": "on"},
+      "power_w": {"by": "mode", "map": {"off": 0, "eco": 40, "on": 80}},
+      "essential": false
+    },
+    "smart_plug": {
+      "kind": "actuator",
+      "commands": {"shed": {"bool": true}},
+      "default": {"shed": false},
+      "power_w": {"const": 0},
+      "essential": false
     },
     "stair_lights": {
       "kind": "actuator",
@@ -143,6 +192,20 @@
       "power_w": {"by": "state", "map": {"on": 200, "off": 0}},
       "essential": true
     },
+    "fountain_pump": {
+      "kind": "actuator",
+      "commands": {"state": {"enum": ["on", "off"]}},
+      "default": {"state": "off"},
+      "power_w": {"by": "state", "map": {"on": 1200, "off": 0}},
+      "essential": false
+    },
+    "park_display": {
+      "kind": "actuator",
+      "commands": {"message": {"string": true}, "level": {"enum": ["info", "warning", "danger"]}, "clear": {"bool": true}},
+      "default": {"message": "", "level": "info"},
+      "power_w": {"const": 15},
+      "essential": true
+    },
     "ev_charger": {
       "kind": "actuator",
       "commands": {"mode": {"enum": ["charge", "pause"]}, "max_power_w": {"min": 0, "max": 11000}},
@@ -164,9 +227,10 @@
     "height_m": 2.7,
     "insulation": "media",
     "sensors": ["temperature", "humidity", "co2", "noise_level", "occupancy", "light",
-                "smoke", "gas", "co", "power", "water_flow", "gas_flow"],
+                "smoke", "gas", "co", "power", "water_flow", "gas_flow", "pm10", "pm2_5"],
     "actuators": ["hvac", "ventilation", "window", "blinds", "lights",
-                  "gas_valve", "alarm", "resident_display"]
+                  "gas_valve", "alarm", "resident_display", "sprinkler",
+                  "water_valve", "boiler", "smart_plug"]
   },
 
   "stairwell_template": {
@@ -178,35 +242,36 @@
     {"id": "A", "floors": 4, "apartments_per_floor": 2,
      "orientation": {"1": "S", "2": "N"},
      "pv_peak_w": 20000, "battery_kwh": 40, "battery_max_w": 10000,
-     "sensors": ["pv_power"], "actuators": ["elevator", "battery"],
+     "sensors": ["pv_power"], "actuators": ["elevator", "battery", "entrance_lock"],
      "layout": {"x_m": 0, "y_m": 45, "rotation_deg": 0, "width_m": 26, "depth_m": 12, "floor_height_m": 3.2},
      "overrides": {"A-0-1": {"profile": "anziano", "residents": 1}}},
     {"id": "B", "floors": 4, "apartments_per_floor": 2,
      "orientation": {"1": "O", "2": "E"},
      "pv_peak_w": 20000, "battery_kwh": 40, "battery_max_w": 10000,
-     "sensors": ["pv_power"], "actuators": ["elevator", "battery"],
+     "sensors": ["pv_power"], "actuators": ["elevator", "battery", "entrance_lock"],
      "layout": {"x_m": 50, "y_m": 0, "rotation_deg": 90, "width_m": 26, "depth_m": 12, "floor_height_m": 3.2},
      "overrides": {}},
     {"id": "C", "floors": 4, "apartments_per_floor": 2,
      "orientation": {"1": "N", "2": "S"},
      "pv_peak_w": 20000, "battery_kwh": 40, "battery_max_w": 10000,
-     "sensors": ["pv_power"], "actuators": ["elevator", "battery"],
+     "sensors": ["pv_power"], "actuators": ["elevator", "battery", "entrance_lock"],
      "layout": {"x_m": 0, "y_m": -45, "rotation_deg": 0, "width_m": 26, "depth_m": 12, "floor_height_m": 3.2},
      "overrides": {}},
     {"id": "D", "floors": 4, "apartments_per_floor": 2,
      "orientation": {"1": "E", "2": "O"},
      "pv_peak_w": 20000, "battery_kwh": 40, "battery_max_w": 10000,
-     "sensors": ["pv_power"], "actuators": ["elevator", "battery"],
+     "sensors": ["pv_power"], "actuators": ["elevator", "battery", "entrance_lock"],
      "layout": {"x_m": -50, "y_m": 0, "rotation_deg": 90, "width_m": 26, "depth_m": 12, "floor_height_m": 3.2},
      "overrides": {}}
   ],
 
   "park": {
     "area_m2": 3000,
+    "reference_building": "A",
     "layout": {"x_m": 0, "y_m": 0, "width_m": 60, "depth_m": 50},
     "sensors": ["temperature", "humidity", "rain_level", "wind_speed", "light",
                 "noise_level", "seismic", "pm10", "pm2_5", "soil_moisture"],
-    "actuators": ["irrigation", "park_lights", "evacuation_signs"]
+    "actuators": ["irrigation", "park_lights", "evacuation_signs", "fountain_pump", "park_display"]
   },
 
   "parking": {
@@ -242,11 +307,13 @@
       "hvac_rate_c_h": 2, "hvac_deadband_c": 0.5,
       "co2_outdoor_ppm": 420, "co2_per_person_ppm_h": 92.6, "co2_reference_volume_m3": 216,
       "ach": {"infiltration": 0.3, "per_ventilation_level": 0.5, "window_open": 4},
-      "humidity": {"per_person_h": 2, "shower_points": 15, "cooking_points": 5, "cooling_removal_h": 3},
+      "humidity": {"per_person_h": 2, "shower_points": 15, "cooking_points": 5, "cooling_removal_h": 3, "dry_removal_h": 8},
+      "pm": {"filter_removal_per_level_h": 1.2},
+      "boiler": {"eco_factor": 0.7},
       "light": {"window_factor": 0.02, "lux_per_light_level": 5},
       "noise": {"base_db": 30, "person_db": 50, "window_closed_attenuation": 30, "window_open_attenuation": 10, "siren_db": 85},
       "power": {"base_w": 150, "cooking_w": 2000},
-      "water": {"shower_l_min": 10, "shower_min": 8, "kitchen_l_min": 5},
+      "water": {"shower_l_min": 10, "shower_min": 8, "kitchen_l_min": 5, "sprinkler_l_min": 25},
       "gas": {"cooking_m3_h": 0.3, "heating_m3_h": 1.2, "hot_water_m3_h": 0.8},
       "meals": [["12:30", "13:30"], ["19:30", "20:30"]],
       "shower_windows": [["06:30", "08:00"], ["19:00", "22:00"]]

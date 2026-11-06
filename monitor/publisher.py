@@ -113,7 +113,10 @@ class Publisher:
                     elif isinstance(sv, bool):
                         p = p.field(sk, sv)
                         has_fields = True
-                    elif isinstance(sv, (int, float)) and sk in ("position", "level", "setpoint", "max_power_w"):
+                    elif isinstance(sv, (int, float)) and sk in (
+                        "position", "level", "setpoint", "max_power_w",
+                        "target_rh", "filter_level", "boost_duration_s",
+                    ):
                         p = p.field(sk, int(sv))
                         has_fields = True
                     elif isinstance(sv, (int, float)):

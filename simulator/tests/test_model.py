@@ -16,8 +16,8 @@ def test_unit_counts(model):
 
 def test_device_counts(model):
     kinds = [d.kind for d in model.devices()]
-    assert kinds.count("sensor") == 414
-    assert kinds.count("actuator") == 283
+    assert kinds.count("sensor") == 478
+    assert kinds.count("actuator") == 417
 
 
 def test_apartment_ids(model):

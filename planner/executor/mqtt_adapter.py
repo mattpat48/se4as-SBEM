@@ -61,29 +61,33 @@ class MqttAdapter:
         except Exception:
             pass
 
-    def send_command(self, area, unit_id, device, command, timeout=5):
-        """Send a command to `Complex/cmd/{area}/{unit_id}/{device}` with a generated cmd_id and wait for ack."""
-        cmd_id = str(uuid.uuid4())
+    def send_command(self, area, unit_id, device, command, timeout=5, issued_by="executor", cmd_id=None):
+        """Send a command to `Complex/cmd/{area}/{unit_id}/{device}` with a cmd_id and wait for ack."""
+        cid = str(cmd_id) if cmd_id else str(uuid.uuid4())
         topic = f"Complex/cmd/{area}/{unit_id}/{device}"
+        t0 = time.time()
         payload = {
-            "cmd_id": cmd_id,
+            "cmd_id": cid,
             "command": command,
-            "issued_by": "planner",
-            "timestamp": time.time(),
+            "issued_by": issued_by,
+            "timestamp": t0,
         }
 
         ev = threading.Event()
         with self._lock:
-            self._acks[cmd_id] = {"event": ev, "resp": None}
+            self._acks[cid] = {"event": ev, "resp": None}
 
         self.client.publish(topic, json.dumps(payload), qos=1)
 
         finished = ev.wait(timeout)
         with self._lock:
-            resp = self._acks.pop(cmd_id, {}).get("resp")
+            resp = self._acks.pop(cid, {}).get("resp")
 
         if not finished:
             return None
+        if isinstance(resp, dict):
+            resp.setdefault("cmd_id", cid)
+            resp["latency_ms"] = round((time.time() - t0) * 1000.0, 2)
         return resp
 
 

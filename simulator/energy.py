@@ -11,7 +11,14 @@ def actuator_power(atype: ActuatorType, state: dict) -> float:
     if "const" in model:
         return float(model["const"])
     if "map" in model:
-        return float(model["map"].get(str(state.get(model["by"])), 0))
+        base = float(model["map"].get(str(state.get(model["by"])), 0))
+        if "filter_per_unit" in model and state.get("mode", "off") != "off":
+            filter_lvl = int(state.get("filter_level", 0))
+            if filter_lvl > 0:
+                base += float(model["filter_per_unit"]) * filter_lvl
+                if base == float(model["filter_per_unit"]) * filter_lvl:
+                    base += float(model["map"].get("fan", 60))
+        return base
     if "per_unit" in model:
         return float(state.get(model["by"], 0)) * model["per_unit"]
     return 0.0          # "dynamic": computed by the simulation (battery, ev_charger)
@@ -22,31 +29,51 @@ class Flows:
     power_w: float
     water_l_min: float
     gas_m3_h: float
+    sprinkler_l_min: float = 0.0
 
 
 def apartment_flows(inp: ApartmentInputs, actuator_types: dict[str, ActuatorType], heating: bool,
-                    cooling: bool, appliances_max: bool, p: dict) -> Flows:
+                    cooling: bool, appliances_max: bool, p: dict, drying: bool = False) -> Flows:
     a = p["apartment"]
-    cooking = inp.cooking or appliances_max
+    shed = bool(inp.actuators.get("smart_plug", {}).get("shed", False))
+    cooking_elec = (inp.cooking or appliances_max) and not shed
     power = 0.0
     for t, state in inp.actuators.items():
         atype = actuator_types[t]
         if not inp.powered and not atype.essential:
             continue
-        if t == "hvac" and not (heating or cooling):
-            state = {**state, "mode": "off"}
+        if t == "boiler":
+            continue
+        if t == "hvac":
+            mode = state.get("mode", "off")
+            if (mode == "heat" and not heating) or (mode == "cool" and not cooling) or (mode == "dry" and not drying):
+                eff_mode = "fan" if int(state.get("filter_level", 0)) > 0 else "off"
+                state = {**state, "mode": eff_mode}
         power += actuator_power(atype, state)
     if inp.powered:
-        power += a["power"]["base_w"] + (a["power"]["cooking_w"] if cooking else 0)
+        power += a["power"]["base_w"] + (a["power"]["cooking_w"] if cooking_elec else 0)
 
-    water = a["water"]["shower_l_min"] * inp.showering + (a["water"]["kitchen_l_min"] if inp.cooking else 0)
+    water_open = inp.actuators.get("water_valve", {}).get("position", "open") == "open"
+    if water_open:
+        water = (a["water"]["shower_l_min"] * inp.showering
+                 + (a["water"]["kitchen_l_min"] if inp.cooking else 0)
+                 + inp.water_leak_rate)
+    else:
+        water = 0.0
+
+    sprinkler_flow = float(a["water"].get("sprinkler_l_min", 25.0)) if inp.actuators.get("sprinkler", {}).get("state") == "on" else 0.0
 
     gas = 0.0
     if inp.actuators["gas_valve"]["position"] == "open":
         g = a["gas"]
-        gas = (g["cooking_m3_h"] if inp.cooking else 0) + (g["heating_m3_h"] if heating else 0) \
-            + (g["hot_water_m3_h"] if inp.showering > 0 else 0)
-    return Flows(power, water, gas)
+        boiler_mode = inp.actuators.get("boiler", {}).get("mode", "on")
+        boiler_enabled = inp.powered and boiler_mode in ("on", "eco")
+        eco_mult = a.get("boiler", {}).get("eco_factor", 0.7) if boiler_mode == "eco" else 1.0
+        cooking_gas = g["cooking_m3_h"] if inp.cooking else 0.0
+        heating_gas = (g["heating_m3_h"] * eco_mult) if (heating and boiler_enabled) else 0.0
+        hot_water_gas = (g["hot_water_m3_h"] * eco_mult) if (inp.showering > 0 and water_open and boiler_enabled) else 0.0
+        gas = cooking_gas + heating_gas + hot_water_gas
+    return Flows(power, water, gas, sprinkler_flow)
 
 
 def pv_power(peak_w: float, sun: float, cloudiness: float, p: dict) -> float:

@@ -22,6 +22,8 @@ from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
+from datetime import datetime
+from executor.executor import Executor
 from executor.mqtt_adapter import MqttAdapter
 from predictor import (
     DEFAULT_ACTUATORS,
@@ -39,13 +41,25 @@ DEFAULT_POLICIES_PATH = Path("/app/config/policies.json")
 LOCAL_POLICIES_PATH = Path(__file__).resolve().parents[1] / "config" / "policies.json"
 
 
-def load_planner_policies(path: Path | None = None) -> dict:
-    candidates = [path] if path else [DEFAULT_POLICIES_PATH, LOCAL_POLICIES_PATH]
+def _parse_hour(val: object, default: int) -> int:
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return int(val)
+    if isinstance(val, str):
+        head = val.strip().split(":", 1)[0]
+        if head.lstrip("-").isdigit():
+            return int(head)
+    return default
+
+
+def load_planner_policies(path: Path | str | None = None) -> dict:
+    candidates = [Path(path)] if path else [DEFAULT_POLICIES_PATH, LOCAL_POLICIES_PATH]
     for p in candidates:
         if p and p.exists():
             try:
                 raw = json.loads(p.read_text(encoding="utf-8"))
-                return raw.get("planner", {})
+                rules_part = raw.get("rules", {}) if isinstance(raw.get("rules"), dict) else {}
+                planner_part = raw.get("planner", {}) if isinstance(raw.get("planner"), dict) else {}
+                return {**rules_part, **planner_part}
             except Exception as exc:
                 logger.warning(f"Failed to read policies from {p}: {exc}")
     return {}
@@ -57,14 +71,38 @@ def _actuator_command_diff(current_actuators: dict, target_actuators: dict) -> d
     targ = normalize_actuators(target_actuators)
     diff: dict[str, dict] = {}
 
-    # 1. HVAC
-    if targ["hvac"]["mode"] != curr["hvac"]["mode"]:
-        if targ["hvac"]["mode"] == "off":
+    # 1. HVAC (mode, setpoint, target_rh, filter_level, boost, boost_duration_s)
+    c_hvac = curr["hvac"]
+    t_hvac = targ["hvac"]
+    t_mode = t_hvac["mode"]
+    c_mode = c_hvac["mode"]
+
+    if t_mode == "off":
+        if c_mode != "off" or int(c_hvac.get("filter_level", 0)) != 0 or bool(c_hvac.get("boost", False)):
             diff["hvac"] = {"mode": "off"}
-        else:
-            diff["hvac"] = {"mode": targ["hvac"]["mode"], "setpoint": int(targ["hvac"]["setpoint"])}
-    elif targ["hvac"]["mode"] != "off" and int(targ["hvac"]["setpoint"]) != int(curr["hvac"]["setpoint"]):
-        diff["hvac"] = {"mode": targ["hvac"]["mode"], "setpoint": int(targ["hvac"]["setpoint"])}
+    else:
+        mode_changed = t_mode != c_mode
+        setpoint_changed = t_mode in ("heat", "cool") and int(t_hvac["setpoint"]) != int(c_hvac["setpoint"])
+        rh_changed = t_mode == "dry" and int(t_hvac.get("target_rh", 55)) != int(c_hvac.get("target_rh", 55))
+        filt_changed = int(t_hvac.get("filter_level", 0)) != int(c_hvac.get("filter_level", 0))
+        boost_changed = bool(t_hvac.get("boost", False)) != bool(c_hvac.get("boost", False))
+
+        if mode_changed or setpoint_changed or rh_changed or filt_changed or boost_changed:
+            hvac_cmd: dict = {"mode": t_mode}
+            if t_mode in ("heat", "cool"):
+                hvac_cmd["setpoint"] = int(t_hvac["setpoint"])
+            elif t_mode == "dry":
+                hvac_cmd["target_rh"] = int(t_hvac.get("target_rh", 55))
+
+            if filt_changed or int(t_hvac.get("filter_level", 0)) > 0:
+                hvac_cmd["filter_level"] = int(t_hvac.get("filter_level", 0))
+
+            if boost_changed or bool(t_hvac.get("boost", False)):
+                hvac_cmd["boost"] = bool(t_hvac.get("boost", False))
+                if hvac_cmd["boost"]:
+                    hvac_cmd["boost_duration_s"] = int(t_hvac.get("boost_duration_s", 300))
+
+            diff["hvac"] = hvac_cmd
 
     # 2. Ventilation
     if int(targ["ventilation"]["level"]) != int(curr["ventilation"]["level"]):
@@ -78,17 +116,26 @@ def _actuator_command_diff(current_actuators: dict, target_actuators: dict) -> d
     if abs(int(targ["blinds"]["position"]) - int(curr["blinds"]["position"])) > 5:
         diff["blinds"] = {"position": int(targ["blinds"]["position"])}
 
+    # 5. Boiler
+    if targ["boiler"]["mode"] != curr["boiler"]["mode"]:
+        diff["boiler"] = {"mode": targ["boiler"]["mode"]}
+
+    # 6. Smart plug
+    if bool(targ["smart_plug"]["shed"]) != bool(curr["smart_plug"]["shed"]):
+        diff["smart_plug"] = {"shed": bool(targ["smart_plug"]["shed"])}
+
     return diff
 
 
 class TwoTierPlanner:
     """Autonomic Planner combining Tier 1 Safety Shielding and Tier 2 Utility Optimization."""
 
-    def __init__(self, adapter=None, mqtt_client=None, influx_client=None, policies: dict | None = None):
+    def __init__(self, adapter=None, mqtt_client=None, influx_client=None, policies: dict | None = None, executor=None):
         self.policies = policies if policies is not None else load_planner_policies()
         self.adapter = adapter
         self.mqtt_client = mqtt_client
         self.influx_client = influx_client
+        self.executor = executor or Executor(adapter=self.adapter, mqtt_client=self.mqtt_client, policies=self.policies)
 
         learn_cfg = self.policies.get("learning", {})
         self.transition_model = SurrogateTransitionModel(
@@ -109,6 +156,7 @@ class TwoTierPlanner:
         self._lock = threading.RLock()
         self.clock_speed = 1.0
         self.model_topology = {}
+        self.latest_sim_time_str: str | None = None
 
         # State stores: area -> unit_id -> dict
         self.unit_sensors: dict[str, dict[str, dict]] = defaultdict(lambda: defaultdict(dict))
@@ -119,8 +167,10 @@ class TwoTierPlanner:
 
         # Tier 1 active hazards: area -> unit_id -> {risk_name: severity}
         self.active_hazards: dict[str, dict[str, dict[str, int]]] = defaultdict(lambda: defaultdict(dict))
+        self.active_hazard_details: dict[str, dict[str, dict[str, dict]]] = defaultdict(lambda: defaultdict(dict))
         # Last Tier 1 dispatch timestamp to avoid flooding duplicate emergency commands every second
         self.last_tier1_dispatch: dict[tuple[str, str, str], float] = {}
+        self.water_isolation_ts: dict[tuple[str, str], float] = {}
 
         # Tier 2 state tracking
         self.prev_snapshots: dict[str, dict] = {}
@@ -130,6 +180,7 @@ class TwoTierPlanner:
         self.faulty_effective_state: dict[str, dict[str, dict]] = defaultdict(dict)  # unit_id -> {dev: state_dict}
         self.park_last_plan_ts = 0.0
         self.building_last_plan_ts: dict[str, float] = {}
+        self.fountain_cutoff_until_ts = 0.0
 
     def is_tier1_active(self, area: str, unit_id: str) -> bool:
         """Return True if Tier 1 Safety Shield is currently active for this unit or complex."""
@@ -143,11 +194,46 @@ class TwoTierPlanner:
             return False
 
     def _send_cmd(self, area: str, unit_id: str, device: str, command: dict, timeout: float = 0.3):
+        now = time.time()
         if self.adapter is None:
-            return {"status": "ok", "state": command}
-        return self.adapter.send_command(area, unit_id, device, command, timeout=timeout)
+            ack = {"status": "ok", "state": command}
+        else:
+            ack = self.adapter.send_command(area, unit_id, device, command, timeout=timeout)
+        if ack is None:
+            with self.executor._lock:
+                self.executor.detected_faults.setdefault(unit_id, {})[device] = {
+                    "mode": "no_ack",
+                    "timestamp": now,
+                    "details": f"No ACK received for {unit_id}.{device}",
+                }
+        elif isinstance(ack, dict) and ack.get("status") == "ok":
+            self.executor.record_pending_effect(
+                area, unit_id, device, command,
+                declared_state=ack.get("state", command),
+                cmd_id=ack.get("cmd_id"),
+                timestamp=now,
+            )
+        return ack
 
     def _publish_plan(self, area: str, unit_id: str, plan_payload: dict) -> None:
+        cmds_sent = plan_payload.get("commands_sent")
+        if cmds_sent:
+            n_cmds = len(cmds_sent)
+            exec_report = {
+                "plan_id": plan_payload.get("plan_id") or f"{area}-{unit_id}-{int(plan_payload.get('timestamp', time.time()) * 1000)}",
+                "tier": plan_payload.get("tier", 2),
+                "area": area,
+                "unit_id": unit_id,
+                "mode": plan_payload.get("mode", "adaptation"),
+                "status": "ok",
+                "commands_total": n_cmds,
+                "commands_ok": n_cmds,
+                "commands_sent": cmds_sent,
+                "timestamp": plan_payload.get("timestamp", time.time()),
+            }
+            with self.executor._lock:
+                self.executor.execution_history.append(exec_report)
+            self.executor._publish_execution_status(area, unit_id, exec_report)
         if self.mqtt_client is not None:
             try:
                 self.mqtt_client.publish(
@@ -159,6 +245,56 @@ class TwoTierPlanner:
             except Exception as exc:
                 logger.debug(f"Failed to publish plan on Complex/plan/{area}/{unit_id}: {exc}")
 
+    def _compute_park_display_state(self) -> dict:
+        """Aggregate active complex/building hazards and park warnings by priority into a park_display command."""
+        # 1. Complex-wide earthquake (highest danger)
+        if self.active_hazards.get("park", {}).get("park", {}).get("earthquake", 0) > 0:
+            return {"message": "ALLERTA SISMA: Raggiungere il Parco (Area Sicura)", "level": "danger"}
+
+        # 2. Fire and/or Gas/CO leak across buildings (danger, concatenated if concurrent)
+        fire_blds = sorted({
+            a for a, umap in self.active_hazards.items()
+            if a not in ("park", "complex") and any(rmap.get("fire", 0) > 0 for rmap in umap.values())
+        })
+        gas_blds = sorted({
+            a for a, umap in self.active_hazards.items()
+            if a not in ("park", "complex") and any(rmap.get("gas_co_leak", 0) > 0 for rmap in umap.values())
+        })
+        if fire_blds and gas_blds:
+            msg = f"ALLERTA INCENDIO Ed. {','.join(fire_blds)} + FUGA GAS Ed. {','.join(gas_blds)}: Evacuare al Parco"
+            return {"message": msg[:120], "level": "danger"}
+        if fire_blds:
+            msg = f"ALLERTA INCENDIO Edificio {','.join(fire_blds)}: Evacuare verso il Parco"
+            return {"message": msg[:120], "level": "danger"}
+        if gas_blds:
+            msg = f"ALLERTA FUGA GAS Edificio {','.join(gas_blds)}: Evacuare l'edificio"
+            return {"message": msg[:120], "level": "danger"}
+
+        # 3. Active water leaks (warning)
+        leak_units = sorted({
+            uid for a, umap in self.active_hazards.items()
+            if a not in ("park", "complex")
+            for uid, rmap in umap.items()
+            if rmap.get("water_leak", 0) > 0
+        })
+        if leak_units:
+            msg = f"ALLERTA PERDITA ACQUA isolata in {', '.join(leak_units)}"
+            return {"message": msg[:120], "level": "warning"}
+
+        # 4. Weather / pollution warnings in park
+        park_sensors = self.unit_sensors.get("park", {}).get("park", {})
+        wind = float(park_sensors.get("wind_speed", 0.0))
+        rain = float(park_sensors.get("rain_level", 0.0))
+        pm10 = float(park_sensors.get("pm10", 15.0))
+        pm25 = float(park_sensors.get("pm2_5", 8.0))
+        if wind >= 45.0 or rain > 20.0:
+            return {"message": "ALLERTA METEO: Vento forte / Pioggia intensa nel parco", "level": "warning"}
+        if pm10 > 50.0 or pm25 > 25.0:
+            return {"message": "QUALITA ARIA: PM elevato, limitare attivita prolungate", "level": "warning"}
+
+        # 5. Normal complex state
+        return {"message": "Complesso Regolare", "level": "info"}
+
     # ------------------------------------------------------------------ Tier 1: Safety Shield
 
     def handle_risk_event(self, area: str, unit_id: str, risk_name: str, severity: int, details: dict | None = None) -> dict:
@@ -168,11 +304,12 @@ class TwoTierPlanner:
             prev_sev = self.active_hazards[area][unit_id].get(risk_name, 0)
             if severity > 0:
                 self.active_hazards[area][unit_id][risk_name] = severity
+                self.active_hazard_details[area][unit_id][risk_name] = details or {}
                 last_sent = self.last_tier1_dispatch.get((area, unit_id, risk_name), 0.0)
                 # Execute immediately on new hazard or severity escalation, or refresh every 30s
                 if prev_sev == 0 or severity > prev_sev or (now - last_sent) >= 30.0:
                     self.last_tier1_dispatch[(area, unit_id, risk_name)] = now
-                    commands_executed = self._execute_tier1_mitigation(area, unit_id, risk_name, severity)
+                    commands_executed = self._execute_tier1_mitigation(area, unit_id, risk_name, severity, details)
                 else:
                     commands_executed = []
 
@@ -193,6 +330,7 @@ class TwoTierPlanner:
                 # Risk cleared (severity == 0)
                 if risk_name in self.active_hazards[area][unit_id]:
                     del self.active_hazards[area][unit_id][risk_name]
+                    self.active_hazard_details[area][unit_id].pop(risk_name, None)
                     self.last_tier1_dispatch.pop((area, unit_id, risk_name), None)
                     commands_executed = self._restore_after_tier1(area, unit_id, risk_name)
                     plan_info = {
@@ -208,66 +346,107 @@ class TwoTierPlanner:
                     return plan_info
                 return {"tier": 1, "mode": "idle", "area": area, "unit_id": unit_id}
 
-    def _execute_tier1_mitigation(self, area: str, unit_id: str, risk_name: str, severity: int) -> list[dict]:
+    def _execute_tier1_mitigation(
+        self,
+        area: str,
+        unit_id: str,
+        risk_name: str,
+        severity: int,
+        details: dict | None = None,
+    ) -> list[dict]:
         logger.warning(f"TIER 1 SAFETY SHIELD: {risk_name} (severity={severity}) at {area}/{unit_id}")
-        cmds = []
+        raw_cmds: list[dict] = []
 
-        def dispatch(t_area, t_unit, dev, cmd):
-            self._send_cmd(t_area, t_unit, dev, cmd, timeout=0.1)
-            self.unit_actuators[t_area][t_unit].setdefault(dev, {}).update(cmd)
-            cmds.append({"area": t_area, "unit_id": t_unit, "device": dev, "command": cmd})
+        def queue_cmd(t_area, t_unit, dev, cmd):
+            raw_cmds.append({"area": t_area, "unit_id": t_unit, "device": dev, "command": cmd})
 
         if risk_name == "fire":
-            # Apartment-level isolation & oxygen starvation
+            # Apartment-level isolation, oxygen starvation & active sprinkler suppression
             if not unit_id.endswith("-S") and unit_id != area:
-                dispatch(area, unit_id, "alarm", {"siren": "on"})
-                dispatch(area, unit_id, "gas_valve", {"position": "closed"})
-                dispatch(area, unit_id, "ventilation", {"level": 0})
-                dispatch(area, unit_id, "window", {"position": "closed"})
-                dispatch(area, unit_id, "hvac", {"mode": "off"})
-                dispatch(area, unit_id, "resident_display", {"message": "EVACUATE FIRE", "level": "danger"})
+                det = details if isinstance(details, dict) else self.active_hazard_details[area][unit_id].get("fire", {})
+                if "confirmed" in det:
+                    is_confirmed = bool(det["confirmed"])
+                elif "smoke" in det and "temperature" not in det:
+                    t_val = self.unit_sensors.get(area, {}).get(unit_id, {}).get("temperature", 50.0)
+                    is_confirmed = (t_val > 45.0) or (float(det.get("smoke", 0.0)) >= 20.0)
+                else:
+                    is_confirmed = True
+
+                queue_cmd(area, unit_id, "gas_valve", {"position": "closed"})
+                queue_cmd(area, unit_id, "boiler", {"mode": "off"})
+                if is_confirmed:
+                    queue_cmd(area, unit_id, "sprinkler", {"state": "on"})
+                queue_cmd(area, unit_id, "alarm", {"siren": "on"})
+                queue_cmd(area, unit_id, "ventilation", {"level": 0})
+                queue_cmd(area, unit_id, "window", {"position": "closed"})
+                queue_cmd(area, unit_id, "hvac", {"mode": "off"})
+                queue_cmd(area, unit_id, "resident_display", {"message": "EVACUATE FIRE", "level": "danger"})
 
             # Building & stairwell evacuation support
-            dispatch(area, f"{area}-S", "smoke_vent", {"position": "open"})
-            dispatch(area, f"{area}-S", "evacuation_siren", {"siren": "on"})
-            dispatch(area, f"{area}-S", "stair_lights", {"mode": "evacuation"})
-            dispatch(area, area, "elevator", {"mode": "recall"})
-            dispatch("park", "park", "evacuation_signs", {"state": "on"})
+            queue_cmd(area, area, "entrance_lock", {"mode": "unlocked"})
+            queue_cmd(area, f"{area}-S", "smoke_vent", {"position": "open"})
+            queue_cmd(area, f"{area}-S", "evacuation_siren", {"siren": "on"})
+            queue_cmd(area, f"{area}-S", "stair_lights", {"mode": "evacuation"})
+            queue_cmd(area, area, "elevator", {"mode": "recall"})
+            queue_cmd("park", "park", "evacuation_signs", {"state": "on"})
+            queue_cmd("park", "park", "park_display", self._compute_park_display_state())
 
         elif risk_name == "gas_co_leak":
             # Conflict resolution: if fire is active in the same unit, fire takes priority
             # (never open windows or run VMC during a fire as oxygen accelerates fire growth!)
             if self.active_hazards[area][unit_id].get("fire", 0) > 0:
-                dispatch(area, unit_id, "gas_valve", {"position": "closed"})
-                dispatch(area, unit_id, "window", {"position": "closed"})
-                dispatch(area, unit_id, "ventilation", {"level": 0})
-                return cmds
+                queue_cmd(area, unit_id, "gas_valve", {"position": "closed"})
+                queue_cmd(area, unit_id, "boiler", {"mode": "off"})
+                queue_cmd(area, unit_id, "window", {"position": "closed"})
+                queue_cmd(area, unit_id, "ventilation", {"level": 0})
+            else:
+                # Gas/CO leak: shut off gas supply & boiler FIRST, then maximize passive & active ventilation
+                queue_cmd(area, unit_id, "gas_valve", {"position": "closed"})
+                queue_cmd(area, unit_id, "boiler", {"mode": "off"})
+                queue_cmd(area, unit_id, "hvac", {"mode": "off"})
+                queue_cmd(area, unit_id, "window", {"position": "open"})
+                queue_cmd(area, unit_id, "ventilation", {"level": 3})
+                queue_cmd(area, unit_id, "alarm", {"siren": "on"})
+                queue_cmd(area, unit_id, "resident_display", {"message": "GAS/CO LEAK. WINDOWS OPEN.", "level": "danger"})
+                queue_cmd("park", "park", "park_display", self._compute_park_display_state())
 
-            # Gas/CO leak: shut off gas supply, maximize passive & active ventilation, turn off HVAC ignition
-            dispatch(area, unit_id, "gas_valve", {"position": "closed"})
-            dispatch(area, unit_id, "window", {"position": "open"})
-            dispatch(area, unit_id, "ventilation", {"level": 3})
-            dispatch(area, unit_id, "hvac", {"mode": "off"})
-            dispatch(area, unit_id, "alarm", {"siren": "on"})
-            dispatch(area, unit_id, "resident_display", {"message": "GAS/CO LEAK. WINDOWS OPEN.", "level": "danger"})
+        elif risk_name == "water_leak":
+            # Isolate apartment water supply and notify resident & park display
+            queue_cmd(area, unit_id, "water_valve", {"position": "closed"})
+            queue_cmd(area, unit_id, "resident_display", {"message": "WATER LEAK ISOLATED", "level": "warning"})
+            queue_cmd("park", "park", "park_display", self._compute_park_display_state())
+            self.water_isolation_ts[(area, unit_id)] = time.time()
 
         elif risk_name == "earthquake":
-            # Complex-wide seismic response: recall elevators, activate sirens & evacuation signs, shut gas valves
-            dispatch("park", "park", "evacuation_signs", {"state": "on"})
+            # Complex-wide seismic response: unlock entrances, recall elevators, shut gas/water/boilers, stop fountain
+            queue_cmd("park", "park", "evacuation_signs", {"state": "on"})
+            queue_cmd("park", "park", "fountain_pump", {"state": "off"})
+            queue_cmd("park", "park", "park_display", self._compute_park_display_state())
             buildings = list(set(self.unit_sensors.keys()) | set(self.unit_actuators.keys()) | {"A", "B", "C", "D"})
             for b_id in sorted(buildings):
                 if b_id in ("park", "complex"):
                     continue
-                dispatch(b_id, b_id, "elevator", {"mode": "recall"})
-                dispatch(b_id, f"{b_id}-S", "evacuation_siren", {"siren": "on"})
-                dispatch(b_id, f"{b_id}-S", "stair_lights", {"mode": "evacuation"})
+                queue_cmd(b_id, b_id, "entrance_lock", {"mode": "unlocked"})
+                queue_cmd(b_id, b_id, "elevator", {"mode": "recall"})
+                queue_cmd(b_id, f"{b_id}-S", "evacuation_siren", {"siren": "on"})
+                queue_cmd(b_id, f"{b_id}-S", "stair_lights", {"mode": "evacuation"})
                 known_units = set(self.unit_sensors.get(b_id, {}).keys()) | set(self.unit_actuators.get(b_id, {}).keys())
                 for u_id in sorted(known_units):
                     if not u_id.endswith("-S") and u_id != b_id and not u_id.startswith("EV-"):
-                        dispatch(b_id, u_id, "gas_valve", {"position": "closed"})
-                        dispatch(b_id, u_id, "resident_display", {"message": "EARTHQUAKE: EVACUATE TO PARK", "level": "danger"})
+                        queue_cmd(b_id, u_id, "gas_valve", {"position": "closed"})
+                        queue_cmd(b_id, u_id, "boiler", {"mode": "off"})
+                        queue_cmd(b_id, u_id, "water_valve", {"position": "closed"})
+                        queue_cmd(b_id, u_id, "resident_display", {"message": "EARTHQUAKE: EVACUATE TO PARK", "level": "danger"})
 
-        return cmds
+        sequenced_cmds = self.executor.sequence_commands(raw_cmds)
+        cmds_executed: list[dict] = []
+        for item in sequenced_cmds:
+            t_area, t_unit, dev, cmd = item["area"], item["unit_id"], item["device"], item["command"]
+            self._send_cmd(t_area, t_unit, dev, cmd, timeout=0.1)
+            self.unit_actuators[t_area][t_unit].setdefault(dev, {}).update(cmd)
+            cmds_executed.append(item)
+
+        return cmds_executed
 
     def _restore_after_tier1(self, area: str, unit_id: str, cleared_risk: str) -> list[dict]:
         logger.info(f"TIER 1 CLEARANCE: {cleared_risk} subsided at {area}/{unit_id}")
@@ -293,11 +472,19 @@ class TwoTierPlanner:
                 for u_id in sorted(known_units):
                     if u_id.endswith("-S") or u_id == b_id or u_id.startswith("EV-"):
                         continue
-                    if not self.active_hazards.get(b_id, {}).get(u_id):
+                    rem_map = self.active_hazards.get(b_id, {}).get(u_id, {})
+                    if not rem_map:
                         dispatch(b_id, u_id, "gas_valve", {"position": "open"})
+                        dispatch(b_id, u_id, "boiler", {"mode": "on"})
+                        dispatch(b_id, u_id, "water_valve", {"position": "open"})
                         dispatch(b_id, u_id, "resident_display", {"clear": True})
                     else:
-                        for rem_risk, rem_sev in list(self.active_hazards[b_id][u_id].items()):
+                        if rem_map.get("water_leak", 0) <= 0:
+                            dispatch(b_id, u_id, "water_valve", {"position": "open"})
+                        if rem_map.get("fire", 0) <= 0 and rem_map.get("gas_co_leak", 0) <= 0:
+                            dispatch(b_id, u_id, "gas_valve", {"position": "open"})
+                            dispatch(b_id, u_id, "boiler", {"mode": "on"})
+                        for rem_risk, rem_sev in list(rem_map.items()):
                             if rem_sev > 0:
                                 cmds.extend(self._execute_tier1_mitigation(b_id, u_id, rem_risk, rem_sev))
 
@@ -310,22 +497,37 @@ class TwoTierPlanner:
                     dispatch(b_id, f"{b_id}-S", "smoke_vent", {"position": "closed"})
                     dispatch(b_id, f"{b_id}-S", "stair_lights", {"mode": "normal"})
                     dispatch(b_id, b_id, "elevator", {"mode": "normal"})
+                    dispatch(b_id, b_id, "entrance_lock", {"mode": "locked"})
 
         elif not unit_id.endswith("-S") and unit_id not in ("park", "complex", area):
+            if cleared_risk == "fire":
+                dispatch(area, unit_id, "sprinkler", {"state": "off"})
+            if cleared_risk == "water_leak":
+                self.water_isolation_ts.pop((area, unit_id), None)
+                if not earthquake_active:
+                    dispatch(area, unit_id, "water_valve", {"position": "open"})
+
             remaining_unit_risks = self.active_hazards[area][unit_id]
             if remaining_unit_risks:
-                # Another hazard (e.g., gas_co_leak after fire clears) is still active in this unit:
-                # re-apply its Tier 1 mitigation immediately!
+                if (not earthquake_active
+                        and remaining_unit_risks.get("fire", 0) <= 0
+                        and remaining_unit_risks.get("gas_co_leak", 0) <= 0):
+                    dispatch(area, unit_id, "alarm", {"siren": "off"})
+                    dispatch(area, unit_id, "gas_valve", {"position": "open"})
+                    dispatch(area, unit_id, "boiler", {"mode": "on"})
+                # Re-apply any still-active hazard in this unit (e.g., gas_co_leak after fire clears)
                 for rem_risk, rem_sev in list(remaining_unit_risks.items()):
                     if rem_sev > 0:
                         cmds.extend(self._execute_tier1_mitigation(area, unit_id, rem_risk, rem_sev))
             elif not earthquake_active:
-                dispatch(area, unit_id, "alarm", {"siren": "off"})
-                dispatch(area, unit_id, "gas_valve", {"position": "open"})
+                if cleared_risk in ("fire", "gas_co_leak"):
+                    dispatch(area, unit_id, "alarm", {"siren": "off"})
+                    dispatch(area, unit_id, "gas_valve", {"position": "open"})
+                    dispatch(area, unit_id, "boiler", {"mode": "on"})
                 dispatch(area, unit_id, "resident_display", {"clear": True})
 
         # Check if any unit in the building still has an active evacuation hazard (fire or earthquake)
-        if area not in ("park", "complex") and not earthquake_active:
+        if area not in ("park", "complex") and not earthquake_active and cleared_risk in ("fire", "earthquake"):
             building_has_fire = any(
                 r_map.get("fire", 0) > 0 for r_map in self.active_hazards.get(area, {}).values()
             )
@@ -334,6 +536,7 @@ class TwoTierPlanner:
                 dispatch(area, f"{area}-S", "smoke_vent", {"position": "closed"})
                 dispatch(area, f"{area}-S", "stair_lights", {"mode": "normal"})
                 dispatch(area, area, "elevator", {"mode": "normal"})
+                dispatch(area, area, "entrance_lock", {"mode": "locked"})
 
         # Turn off complex-wide park evacuation signs if no fire or earthquake remains in the complex
         any_complex_evac = any(
@@ -342,8 +545,11 @@ class TwoTierPlanner:
             for r_map in a_map.values()
             for r_name, sev in r_map.items()
         )
-        if not any_complex_evac:
+        if not any_complex_evac and cleared_risk in ("fire", "earthquake"):
             dispatch("park", "park", "evacuation_signs", {"state": "off"})
+
+        # Update park display to reflect remaining hazards or normal state
+        dispatch("park", "park", "park_display", self._compute_park_display_state())
 
         return cmds
 
@@ -380,27 +586,55 @@ class TwoTierPlanner:
             decl_mode = state_dict.get("mode", "off")
             setpoint = float(state_dict.get("setpoint", 22))
             t_in = self.unit_sensors.get(area, {}).get(unit_id, {}).get("temperature")
-            if t_in is not None:
-                if decl_mode == "cool" and t_in > setpoint + 1.0 and pw < 100.0:
-                    logger.warning(
-                        f"Tier 2 Monitor: silent no_effect fault on {unit_id}.hvac "
-                        f"(declared mode=cool at T={t_in:.1f}C > {setpoint}C, but power_w={pw}W)"
-                    )
-                    self.faulty_actuators[unit_id]["hvac"] = exp_ts
-                    eff_st = {"mode": "off", "setpoint": int(setpoint)}
-                    self.faulty_effective_state[unit_id]["hvac"] = eff_st
-                    self.unit_actuators[area][unit_id]["hvac"] = copy.deepcopy(eff_st)
-                    return True
-                elif decl_mode == "heat" and t_in < setpoint - 1.0 and pw < 20.0:
-                    logger.warning(
-                        f"Tier 2 Monitor: silent no_effect fault on {unit_id}.hvac "
-                        f"(declared mode=heat at T={t_in:.1f}C < {setpoint}C, but power_w={pw}W)"
-                    )
-                    self.faulty_actuators[unit_id]["hvac"] = exp_ts
-                    eff_st = {"mode": "off", "setpoint": int(setpoint)}
-                    self.faulty_effective_state[unit_id]["hvac"] = eff_st
-                    self.unit_actuators[area][unit_id]["hvac"] = copy.deepcopy(eff_st)
-                    return True
+            h_in = self.unit_sensors.get(area, {}).get(unit_id, {}).get("humidity")
+            boiler_mode = self.unit_actuators.get(area, {}).get(unit_id, {}).get("boiler", {}).get("mode", "on")
+            gas_pos = self.unit_actuators.get(area, {}).get(unit_id, {}).get("gas_valve", {}).get("position", "open")
+
+            if decl_mode == "cool" and t_in is not None and t_in > setpoint + 1.0 and pw < 100.0:
+                logger.warning(
+                    f"Tier 2 Monitor: silent no_effect fault on {unit_id}.hvac "
+                    f"(declared mode=cool at T={t_in:.1f}C > {setpoint}C, but power_w={pw}W)"
+                )
+                self.faulty_actuators[unit_id]["hvac"] = exp_ts
+                eff_st = {"mode": "off", "setpoint": int(setpoint)}
+                self.faulty_effective_state[unit_id]["hvac"] = eff_st
+                self.unit_actuators[area][unit_id]["hvac"] = copy.deepcopy(eff_st)
+                return True
+            elif (decl_mode == "heat"
+                  and boiler_mode != "off"
+                  and gas_pos != "closed"
+                  and t_in is not None
+                  and t_in < setpoint - 1.0
+                  and pw < 20.0):
+                logger.warning(
+                    f"Tier 2 Monitor: silent no_effect fault on {unit_id}.hvac "
+                    f"(declared mode=heat at T={t_in:.1f}C < {setpoint}C, but power_w={pw}W)"
+                )
+                self.faulty_actuators[unit_id]["hvac"] = exp_ts
+                eff_st = {"mode": "off", "setpoint": int(setpoint)}
+                self.faulty_effective_state[unit_id]["hvac"] = eff_st
+                self.unit_actuators[area][unit_id]["hvac"] = copy.deepcopy(eff_st)
+                return True
+            elif decl_mode == "dry" and h_in is not None and h_in > float(state_dict.get("target_rh", 55)) + 3.0 and pw < 50.0:
+                logger.warning(
+                    f"Tier 2 Monitor: silent no_effect fault on {unit_id}.hvac "
+                    f"(declared mode=dry at RH={h_in:.1f}%, but power_w={pw}W)"
+                )
+                self.faulty_actuators[unit_id]["hvac"] = exp_ts
+                eff_st = {"mode": "off", "setpoint": int(setpoint)}
+                self.faulty_effective_state[unit_id]["hvac"] = eff_st
+                self.unit_actuators[area][unit_id]["hvac"] = copy.deepcopy(eff_st)
+                return True
+            elif decl_mode == "fan" and pw < 20.0:
+                logger.warning(
+                    f"Tier 2 Monitor: silent no_effect fault on {unit_id}.hvac "
+                    f"(declared mode=fan, but power_w={pw}W)"
+                )
+                self.faulty_actuators[unit_id]["hvac"] = exp_ts
+                eff_st = {"mode": "off", "setpoint": int(setpoint)}
+                self.faulty_effective_state[unit_id]["hvac"] = eff_st
+                self.unit_actuators[area][unit_id]["hvac"] = copy.deepcopy(eff_st)
+                return True
 
         return False
 
@@ -414,6 +648,8 @@ class TwoTierPlanner:
         kind = payload.get("kind", "sensor")
         quality = payload.get("quality", "ok")
         now = float(payload.get("timestamp", time.time()))
+        if payload.get("sim_time"):
+            self.latest_sim_time_str = str(payload.get("sim_time"))
         sim_ts = _parse_sim_time(payload.get("sim_time"))
 
         with self._lock:
@@ -445,6 +681,34 @@ class TwoTierPlanner:
             val = float(payload["value"])
             self.unit_sensors[area][unit_id][typ] = val
 
+            # Post-command physical effect verification for water_valve closure
+            if (typ == "water_flow"
+                    and area != "park"
+                    and self.unit_actuators[area][unit_id].get("water_valve", {}).get("position") == "closed"
+                    and (area, unit_id) in self.water_isolation_ts):
+                eff_res = self.executor.verify_physical_effect(
+                    area, unit_id, "water_valve", {"position": "closed"}, self.unit_sensors[area][unit_id], now=now
+                )
+                if isinstance(eff_res, dict) and eff_res.get("mode") == "no_effect":
+                    self.faulty_actuators[unit_id]["water_valve"] = max(now, time.time()) + 180.0
+                    self.faulty_effective_state[unit_id]["water_valve"] = {"position": "open"}
+                    ack_alarm = self._send_cmd(area, unit_id, "alarm", {"siren": "on"}, timeout=0.1)
+                    self._send_cmd(
+                        area, unit_id, "resident_display",
+                        {"message": "CRITICAL WATER VALVE FAULT - MANUAL SHUTOFF", "level": "danger"},
+                        timeout=0.1,
+                    )
+                    if ack_alarm is None or "alarm" in self.faulty_actuators.get(unit_id, {}):
+                        self.faulty_actuators[unit_id]["alarm"] = max(now, time.time()) + 180.0
+                        self._send_cmd(area, f"{area}-S", "evacuation_siren", {"siren": "on"}, timeout=0.1)
+                        self._send_cmd(
+                            "park", "park", "park_display",
+                            {"message": f"GUASTO VALVOLA ACQUA CRITICO in {unit_id}: Intervento Manuale", "level": "danger"},
+                            timeout=0.1,
+                        )
+                elif isinstance(eff_res, dict) and eff_res.get("status") == "effect_verified":
+                    self.water_isolation_ts.pop((area, unit_id), None)
+
             # Direct fast-reflex safety check in case monitored emergency reading arrives before analyzer tick
             if area == "park" and typ == "seismic" and val >= 3.5:
                 self.handle_risk_event("park", "park", "earthquake", min(100, max(50, int(val * 15))), {"seismic_mw": val})
@@ -453,6 +717,8 @@ class TwoTierPlanner:
                     self.handle_risk_event(area, unit_id, "fire", 100, {"smoke": val})
                 elif (typ == "gas" and val > 10.0) or (typ == "co" and val > 100.0 and self.unit_sensors[area][unit_id].get("smoke", 0.0) <= 2.0):
                     self.handle_risk_event(area, unit_id, "gas_co_leak", 80, {typ: val})
+                elif typ == "water_flow" and val > 16.0:
+                    self.handle_risk_event(area, unit_id, "water_leak", 85, {"water_flow": val, "reason": "burst"})
 
             # Online transition model learning for apartment environmental states:
             # Wait until temperature, humidity, and co2 have all reported fresh values in the current cycle
@@ -582,13 +848,15 @@ class TwoTierPlanner:
                 return None
 
             sensors = self.unit_sensors.get(area, {}).get(unit_id, {})
-            if "temperature" not in sensors and "co2" not in sensors:
+            if "temperature" not in sensors and "co2" not in sensors and "pm2_5" not in sensors:
                 return None
 
             state = {
                 "temperature": sensors.get("temperature", 22.0),
                 "humidity": sensors.get("humidity", 50.0),
                 "co2": sensors.get("co2", 500.0),
+                "pm2_5": sensors.get("pm2_5", 8.0),
+                "pm10": sensors.get("pm10", 15.0),
                 "light": sensors.get("light", 300.0),
                 "noise_level": sensors.get("noise_level", 35.0),
                 "occupancy": sensors.get("occupancy", 1.0),
@@ -607,15 +875,32 @@ class TwoTierPlanner:
                 faulty_actuators=faulty_map,
                 energy_balance_w=energy_balance,
             )
-            selected = decision["selected"]
+            selected = copy.deepcopy(decision["selected"])
+
+            # Boiler mode management: eco when unoccupied and not heating; on when heating or occupied after eco
+            occ_val = float(state.get("occupancy", 1.0))
+            sel_hvac_mode = selected["actuators"]["hvac"]["mode"]
+            cur_boiler_mode = cur_act.get("boiler", {}).get("mode", "on")
+            if sel_hvac_mode == "heat":
+                selected["actuators"]["boiler"] = {"mode": "on"}
+            elif occ_val <= 0.0:
+                selected["actuators"]["boiler"] = {"mode": "eco"}
+            elif cur_boiler_mode == "eco" and occ_val > 0.0 and float(weather.get("temperature", 18.0)) < 20.0:
+                selected["actuators"]["boiler"] = {"mode": "on"}
+
             cmds_to_send = _actuator_command_diff(cur_act, selected["actuators"])
+            raw_seq = [
+                {"area": area, "unit_id": unit_id, "device": dev, "command": cmd}
+                for dev, cmd in cmds_to_send.items()
+                if dev not in faulty_map
+            ]
+            sequenced = self.executor.sequence_commands(raw_seq)
 
             commands_sent = {}
             new_fault_detected = False
 
-            for dev, cmd in cmds_to_send.items():
-                if dev in faulty_map:
-                    continue
+            for item in sequenced:
+                dev, cmd = item["device"], item["command"]
                 ack = self._send_cmd(area, unit_id, dev, cmd, timeout=0.4)
                 if ack is None:
                     # Actuator did not acknowledge (no_ack fault) -> mark faulty and replan
@@ -625,7 +910,7 @@ class TwoTierPlanner:
                     new_fault_detected = True
                 elif isinstance(ack, dict) and ack.get("status") == "ok":
                     commands_sent[dev] = cmd
-                    self.unit_actuators[area][unit_id][dev].update(cmd)
+                    self.unit_actuators[area][unit_id].setdefault(dev, {}).update(cmd)
                 else:
                     logger.warning(f"Tier 2 Executor: command rejected by {unit_id}.{dev}: {ack}")
 
@@ -647,7 +932,7 @@ class TwoTierPlanner:
                     ack = self._send_cmd(area, unit_id, dev, cmd, timeout=0.4)
                     if isinstance(ack, dict) and ack.get("status") == "ok":
                         commands_sent[dev] = cmd
-                        self.unit_actuators[area][unit_id][dev].update(cmd)
+                        self.unit_actuators[area][unit_id].setdefault(dev, {}).update(cmd)
 
             if unit_id in self.prev_snapshots and commands_sent:
                 self.prev_snapshots[unit_id]["actuators"] = copy.deepcopy(self.unit_actuators[area][unit_id])
@@ -675,7 +960,9 @@ class TwoTierPlanner:
             return plan_record
 
     def plan_park_and_microgrid(self) -> None:
-        """Adapt outdoor park effectors (irrigation, park_lights) and building battery/EV microgrid."""
+        """Adapt outdoor park effectors (irrigation, park_lights, fountain_pump, park_display)
+        and building microgrid (battery, EV chargers, smart_plug load shedding).
+        """
         now = time.time()
         with self._lock:
             # 1. Park adaptation
@@ -687,6 +974,7 @@ class TwoTierPlanner:
                     rain = float(park_sensors.get("rain_level", 0.0))
                     temp = float(park_sensors.get("temperature", 18.0))
                     light = float(park_sensors.get("light", 10000.0))
+                    wind = float(park_sensors.get("wind_speed", 5.0))
 
                     park_act = self.unit_actuators["park"]["park"]
                     curr_irrig = park_act.get("irrigation", {}).get("state", "off")
@@ -703,36 +991,100 @@ class TwoTierPlanner:
                         if isinstance(ack, dict) and ack.get("status") == "ok":
                             park_act["park_lights"] = {"state": target_lights}
 
-            # 2. Building microgrid adaptation (battery & EV chargers)
+                    # Fountain pump schedule (08:00 - 22:00) + weather/emergency/blackout cutoff
+                    fountain_cfg = self.policies.get("fountain_schedule", {})
+                    start_h = _parse_hour(fountain_cfg.get("start_hour", 8), 8)
+                    end_h = _parse_hour(fountain_cfg.get("end_hour", 22), 22)
+                    rain_cut = float(fountain_cfg.get("rain_cutoff_mm", 10.0))
+                    wind_cut = float(fountain_cfg.get("wind_cutoff_kmh", 45.0))
+                    frost_cut = float(fountain_cfg.get("frost_cutoff_c", fountain_cfg.get("min_temp_c", 2.0)))
+
+                    in_schedule = True
+                    if self.latest_sim_time_str:
+                        try:
+                            sim_dt = datetime.fromisoformat(self.latest_sim_time_str.replace("Z", "+00:00"))
+                            in_schedule = start_h <= sim_dt.hour < end_h
+                        except Exception:
+                            in_schedule = light >= 500.0
+                    else:
+                        in_schedule = light >= 500.0
+
+                    eb_a = float(self.unit_sensors.get("A", {}).get("A", {}).get("energy_balance", 0.0))
+                    cutoff_cond = (
+                        rain > rain_cut
+                        or wind >= wind_cut
+                        or temp <= frost_cut
+                        or self.is_tier1_active("park", "park")
+                        or eb_a < -4000.0
+                    )
+                    if cutoff_cond:
+                        stab_s = float(fountain_cfg.get("restart_stabilization_s", 0.0))
+                        self.fountain_cutoff_until_ts = now + stab_s
+                        target_fountain = "off"
+                    elif now < self.fountain_cutoff_until_ts:
+                        target_fountain = "off"
+                    else:
+                        target_fountain = "on" if in_schedule else "off"
+
+                    curr_fountain = park_act.get("fountain_pump", {}).get("state", "off")
+                    if target_fountain != curr_fountain:
+                        ack = self._send_cmd("park", "park", "fountain_pump", {"state": target_fountain}, timeout=0.2)
+                        if isinstance(ack, dict) and ack.get("status") == "ok":
+                            park_act["fountain_pump"] = {"state": target_fountain}
+
+                    # Park display priority synchronization
+                    target_disp = self._compute_park_display_state()
+                    curr_disp = park_act.get("park_display", {})
+                    if target_disp != curr_disp:
+                        ack = self._send_cmd("park", "park", "park_display", target_disp, timeout=0.2)
+                        if isinstance(ack, dict) and ack.get("status") == "ok":
+                            park_act["park_display"] = target_disp
+
+            # 2. Building microgrid adaptation (smart_plug load shedding, EV chargers, battery)
+            shed_cfg = self.policies.get("load_shedding", {})
+            trig_power_w = float(shed_cfg.get("trigger_building_power_w", shed_cfg.get("building_power_threshold_w", 18000.0)))
+            rel_power_w = float(shed_cfg.get("release_building_power_w", shed_cfg.get("recovery_threshold_w", 14000.0)))
+
             for b_id in ("A", "B", "C", "D"):
                 if now - self.building_last_plan_ts.get(b_id, 0.0) < self.min_replan_interval_s:
                     continue
                 b_sensors = self.unit_sensors.get(b_id, {}).get(b_id, {})
-                if "energy_balance" not in b_sensors and "pv_power" not in b_sensors:
+                apt_units = [
+                    u_id for u_id in (set(self.unit_sensors.get(b_id, {}).keys()) | set(self.unit_actuators.get(b_id, {}).keys()))
+                    if not u_id.endswith("-S") and u_id != b_id and not u_id.startswith("EV-")
+                ]
+                total_apt_power = sum(
+                    float(self.unit_sensors[b_id][u_id].get("power", 0.0))
+                    for u_id in apt_units
+                )
+                if "energy_balance" not in b_sensors and "pv_power" not in b_sensors and total_apt_power <= 0.0:
                     continue
                 self.building_last_plan_ts[b_id] = now
 
-                eb = float(b_sensors.get("energy_balance", 0.0))
+                eb = float(b_sensors.get("energy_balance", -total_apt_power))
                 b_act = self.unit_actuators[b_id][b_id]
-                curr_bat = b_act.get("battery", {}).get("mode", "idle")
-                if eb > 600.0:
-                    target_bat = "charge"
-                elif eb < -600.0:
-                    target_bat = "discharge"
-                else:
-                    target_bat = "idle"
 
-                if target_bat != curr_bat:
-                    ack = self._send_cmd(b_id, b_id, "battery", {"mode": target_bat}, timeout=0.2)
-                    if isinstance(ack, dict) and ack.get("status") == "ok":
-                        b_act["battery"] = {"mode": target_bat}
+                # Sequence load shedding (smart_plug + EV charger) BEFORE battery mode changes
+                # Smart plug load shedding with hysteresis
+                need_shed = (total_apt_power >= trig_power_w) or (eb < -6000.0)
+                can_release_shed = (total_apt_power < rel_power_w) and (eb > -3500.0)
+                for u_id in sorted(apt_units):
+                    curr_shed = bool(self.unit_actuators[b_id][u_id].get("smart_plug", {}).get("shed", False))
+                    if need_shed and not curr_shed:
+                        ack = self._send_cmd(b_id, u_id, "smart_plug", {"shed": True}, timeout=0.2)
+                        if isinstance(ack, dict) and ack.get("status") == "ok":
+                            self.unit_actuators[b_id][u_id]["smart_plug"] = {"shed": True}
+                    elif can_release_shed and curr_shed:
+                        ack = self._send_cmd(b_id, u_id, "smart_plug", {"shed": False}, timeout=0.2)
+                        if isinstance(ack, dict) and ack.get("status") == "ok":
+                            self.unit_actuators[b_id][u_id]["smart_plug"] = {"shed": False}
 
                 # EV charger peak shaving & solar self-consumption (EV-A..EV-D)
                 ev_id = f"EV-{b_id}"
                 ev_act = self.unit_actuators[b_id][ev_id].get("ev_charger", {"mode": "charge", "max_power_w": 7400})
                 curr_ev_mode = ev_act.get("mode", "charge")
                 curr_ev_max = int(ev_act.get("max_power_w", 7400))
-                if eb < -4000.0:
+                if eb < -4000.0 or total_apt_power >= trig_power_w:
                     target_ev = {"mode": "pause", "max_power_w": 0}
                 elif eb < -1500.0:
                     target_ev = {"mode": "charge", "max_power_w": 3700}
@@ -743,6 +1095,19 @@ class TwoTierPlanner:
                     ack = self._send_cmd(b_id, ev_id, "ev_charger", target_ev, timeout=0.2)
                     if isinstance(ack, dict) and ack.get("status") == "ok":
                         self.unit_actuators[b_id][ev_id]["ev_charger"] = target_ev
+
+                curr_bat = b_act.get("battery", {}).get("mode", "idle")
+                if eb > 600.0:
+                    target_bat = "charge"
+                elif eb < -600.0 or total_apt_power >= trig_power_w:
+                    target_bat = "discharge"
+                else:
+                    target_bat = "idle"
+
+                if target_bat != curr_bat:
+                    ack = self._send_cmd(b_id, b_id, "battery", {"mode": target_bat}, timeout=0.2)
+                    if isinstance(ack, dict) and ack.get("status") == "ok":
+                        b_act["battery"] = {"mode": target_bat}
 
     def run_periodic_cycle(self) -> list[dict]:
         """Run periodic InfluxDB model retraining and Tier 2 planning across all known units."""

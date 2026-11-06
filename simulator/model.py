@@ -173,7 +173,7 @@ def build_model(raw: dict) -> ComplexModel:
             overrides[uid] = ov
 
     add(Unit("park", "park", "park", list(park["sensors"]), list(park["actuators"]),
-             {"area_m2": park.get("area_m2")}))
+             {"area_m2": park.get("area_m2"), "reference_building": park.get("reference_building", "A")}))
     for c in _req(parking, "chargers", "parking"):
         cid = _req(c, "id", "parking.chargers[]")
         if c.get("building") not in {b["id"] for b in buildings}:
