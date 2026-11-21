@@ -83,7 +83,7 @@ export function DetailCard() {
             <li key={id}>
               <button className="card__row" title="Apri nel pannello di debug" onClick={() => {
                 ui.selectDevice(id);
-                ui.setDebugTab('commands');
+                ui.setDebugTab('actuators');
                 if (!useUiStore.getState().debugOpen) ui.toggleDebug();
               }}>
                 <span className="card__key">{type}</span>

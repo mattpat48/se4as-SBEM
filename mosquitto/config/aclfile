@@ -9,5 +9,13 @@ topic read  Complex/status/#
 topic read  Complex/raw/#
 topic read  Complex/state/#
 topic read  Complex/ack/#
+topic read  Complex/analysis/#
+topic read  Complex/plan/#
+topic read  Complex/execution/#
+topic read  Complex/autonomy
+topic read  Complex/control/result
 topic write Complex/cmd/#
 topic write Complex/control/clock
+topic write Complex/control/scenario
+topic write Complex/control/autonomy
+topic write Complex/control/hold

@@ -238,6 +238,31 @@ class Simulation:
         self._hvac_active[uid] = (heating_active(s, inp, p), cooling_active(s, inp, p), drying_active(s, inp, p))
         self._boiler_burning[uid] = boiler_active(s, inp, p)
 
+    def _park_powered(self, act: ActuatorDevice) -> bool:
+        """Park devices: non-essential ones need any grid; essential ones also run on the reference battery."""
+        all_blackout = all(not b.grid_ok for b in self.buildings.values())
+        if not all_blackout:
+            return True
+        ref_bid = self._building_of("park")
+        return act.atype.essential and ref_bid is not None and self._essential_ok.get(ref_bid, False)
+
+    def _state_extras(self, act: ActuatorDevice) -> dict:
+        """Read-only fields the view needs to tell 'commanded' from 'actually working' (V22)."""
+        t, uid = act.device.type, act.device.unit_id
+        if t == "sprinkler":
+            f = self._flows.get(uid)
+            return {"flow_l_min": round(f.sprinkler_l_min, 1) if f else 0.0}
+        if t == "smart_plug":
+            f = self._flows.get(uid)
+            return {"shed_w": round(f.shed_w, 1) if f else 0.0}
+        if t == "boiler":
+            if uid not in self._boiler_burning:
+                self._refresh_apartment_active(uid)
+            return {"burner": "on" if self._boiler_burning.get(uid, False) else "off"}
+        if t in ("fountain_pump", "park_display"):
+            return {"powered": self._park_powered(act)}
+        return {}
+
     def _actuator_power(self, act: ActuatorDevice) -> float:
         t, uid = act.device.type, act.device.unit_id
         if t == "battery":
@@ -288,6 +313,10 @@ class Simulation:
                 key = (key, car.connected)
             elif act.device.type == "hvac" and act.boost_remaining_s > 0:
                 key = (key, round(act.boost_remaining_s, 1))
+            extra = self._state_extras(act)
+            if extra:
+                msg["state"].update(extra)
+                key = (key, tuple(sorted(extra.items())))
             changed = self._published.get(did) != key
             self._published[did] = key
             if changed or not only_changed:

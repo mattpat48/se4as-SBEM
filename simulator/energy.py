@@ -30,6 +30,7 @@ class Flows:
     water_l_min: float
     gas_m3_h: float
     sprinkler_l_min: float = 0.0
+    shed_w: float = 0.0
 
 
 def apartment_flows(inp: ApartmentInputs, actuator_types: dict[str, ActuatorType], heating: bool,
@@ -37,6 +38,7 @@ def apartment_flows(inp: ApartmentInputs, actuator_types: dict[str, ActuatorType
     a = p["apartment"]
     shed = bool(inp.actuators.get("smart_plug", {}).get("shed", False))
     cooking_elec = (inp.cooking or appliances_max) and not shed
+    shed_w = a["power"]["cooking_w"] if (inp.cooking or appliances_max) and shed and inp.powered else 0.0
     power = 0.0
     for t, state in inp.actuators.items():
         atype = actuator_types[t]
@@ -73,7 +75,7 @@ def apartment_flows(inp: ApartmentInputs, actuator_types: dict[str, ActuatorType
         heating_gas = (g["heating_m3_h"] * eco_mult) if (heating and boiler_enabled) else 0.0
         hot_water_gas = (g["hot_water_m3_h"] * eco_mult) if (inp.showering > 0 and water_open and boiler_enabled) else 0.0
         gas = cooking_gas + heating_gas + hot_water_gas
-    return Flows(power, water, gas, sprinkler_flow)
+    return Flows(power, water, gas, sprinkler_flow, shed_w)
 
 
 def pv_power(peak_w: float, sun: float, cloudiness: float, p: dict) -> float:

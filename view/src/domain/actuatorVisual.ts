@@ -38,3 +38,44 @@ export function chargerVisual(s: S, powerW: number): { car: boolean; led: 'pulse
   if (powerW > 0) return { car, led: 'pulse' };
   return { car, led: car && s.mode === 'pause' ? 'steady' : 'off' };
 }
+
+// ---------------------------------------------------------------- V22: actuators of commit 7011681
+// The extras (flow_l_min, burner, powered, shed_w, downstream_l_min) tell "commanded" from "working";
+// when an older simulator does not publish them, the declared state is trusted.
+
+export function sprinklerVisual(s: S): { spraying: boolean; faultLed: boolean } {
+  const on = s.state === 'on';
+  const flowing = typeof s.flow_l_min === 'number' ? s.flow_l_min > 0 : on;
+  return { spraying: on && flowing, faultLed: on && !flowing };
+}
+
+export function entranceLockVisual(s: S): { led: 'red' | 'green'; holdOpen: boolean } {
+  return { led: s.mode === 'unlocked' || s.mode === 'hold_open' ? 'green' : 'red', holdOpen: s.mode === 'hold_open' };
+}
+
+export function waterValveVisual(s: S): { open: boolean; flowing: boolean } {
+  return { open: s.position !== 'closed', flowing: num(s.downstream_l_min) > 0 };
+}
+
+export function boilerVisual(s: S, powerW: number): { led: 'off' | 'eco' | 'on'; flame: boolean } {
+  const led = s.mode === 'eco' ? 'eco' : s.mode === 'on' ? 'on' : 'off';
+  const flame = s.burner === 'on' || (s.burner === undefined && powerW > 0);
+  return { led, flame: led !== 'off' && flame };
+}
+
+export function smartPlugVisual(s: S): { shed: boolean; shedW: number } {
+  return { shed: s.shed === true, shedW: num(s.shed_w) };
+}
+
+export const fountainVisual = (s: S) => s.state === 'on' && s.powered !== false;
+
+export function parkDisplayVisual(s: S): { visible: boolean; color: string; message: string } {
+  const d = displayVisual(s);
+  return s.powered === false ? { ...d, visible: false } : d;
+}
+
+export function hvacVisual(s: S): { flow: 'heat' | 'cool' | 'dry' | 'fan' | null; filterBars: 0 | 1 | 2 | 3; boost: boolean; boostRemainingS: number } {
+  const flow = s.mode === 'heat' || s.mode === 'cool' || s.mode === 'dry' || s.mode === 'fan' ? s.mode : null;
+  const filterBars = Math.max(0, Math.min(3, Math.round(num(s.filter_level)))) as 0 | 1 | 2 | 3;
+  return { flow, filterBars, boost: s.boost === true, boostRemainingS: num(s.boost_remaining_s) };
+}

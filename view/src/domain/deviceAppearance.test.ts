@@ -10,7 +10,8 @@ const nearWall = (p: {u:number;v:number}) => walls.some(([u0,v0,u1,v1]) => {
 
 test('all apartment fixtures have a visible wall support except the gas pipe', () => {
   for (const [type, p] of Object.entries(APARTMENT_PLACEMENTS)) {
-    if (!('room' in p) || type === 'gas_valve') continue;
+    // Pipe valves, the ceiling sprinkler, the boiler and the low socket have their own mounting (V22).
+    if (!('room' in p) || ['gas_valve', 'water_valve', 'sprinkler', 'boiler', 'smart_plug'].includes(type)) continue;
     const cut = apartmentDevicePose(type)!;
     expect(nearWall(cut), type).toBe(true);
     expect(cut.h).toBeLessThanOrEqual(0.9);

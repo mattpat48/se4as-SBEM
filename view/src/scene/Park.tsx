@@ -9,6 +9,9 @@ import { GardenLandscape } from './GardenLandscape';
 import { treeSpecs, type TreeSpec } from '../domain/trees';
 import { readingNow } from './readings';
 import { UNIT_BOX, fixedMat, mat } from './materials';
+import { fountainVisual } from '../domain/actuatorVisual';
+import { useLiveStore } from '../store/live';
+import { approach } from './anim';
 
 const TRUNK = new THREE.CylinderGeometry(0.18, 0.25, 2.2, 8).translate(0, 1.1, 0);
 const CROWN = new THREE.IcosahedronGeometry(1.9, 1).translate(0, 3.2, 0);
@@ -131,12 +134,18 @@ function Fountain({x,z}:{x:number;z:number}) {
   const drops=useMemo(()=>new THREE.SphereGeometry(.07,6,4),[]);
   useLayoutEffect(()=>()=>{water.dispose();drops.dispose();},[water,drops]);
   const matrix=useMemo(()=>new THREE.Matrix4(),[]);
-  useFrame(({clock})=>{
+  const flow=useRef(0);
+  useFrame(({clock},dt)=>{
     const t=clock.elapsedTime;
-    for(let i=0;i<96;i++) {const a=(i%8)*Math.PI/4,k=((Math.floor(i/8)/12+t*.35)%1),r=.35+k*2.15;matrix.makeScale(1,1.6,1).setPosition(x+Math.cos(a)*r,.9+Math.sin(k*Math.PI)*2.1,z+Math.sin(a)*r);jets.current!.setMatrixAt(i,matrix);}
+    // V22: jets only while the pump is on and powered; they settle in 0.5 s.
+    flow.current=approach(flow.current,fountainVisual(useLiveStore.getState().states.get('park.fountain_pump')?.state??{})?1:0,dt);
+    const f=flow.current;
+    jets.current!.visible=f>0.01;
+    if(!jets.current!.visible) return;
+    for(let i=0;i<96;i++) {const a=(i%8)*Math.PI/4,k=((Math.floor(i/8)/12+t*.35)%1),r=.35+k*2.15;matrix.makeScale(1,1.6,1).setPosition(x+Math.cos(a)*r*f,.9+Math.sin(k*Math.PI)*2.1*f,z+Math.sin(a)*r*f);jets.current!.setMatrixAt(i,matrix);}
     jets.current!.instanceMatrix.needsUpdate=true;
   });
-  return <group>
+  return <group userData={{deviceId:'park.fountain_pump'}}>
     <mesh position={[x,.12,z]} material={stoneMat()} receiveShadow><cylinderGeometry args={[4.4,4.6,.24,64]}/></mesh>
     <mesh position={[x,.39,z]} material={stoneMat()} castShadow receiveShadow><cylinderGeometry args={[3.2,3.4,.62,64]}/></mesh>
     <mesh position={[x,.73,z]} rotation={[-Math.PI/2,0,0]} material={stoneMat()}><torusGeometry args={[3.02,.22,10,64]}/></mesh>

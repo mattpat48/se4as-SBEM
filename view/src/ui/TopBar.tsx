@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { formatClockLabel, simNowMs } from '../domain/clock';
 import { HEAT_SCALES, type HeatQuantity } from '../domain/heat';
+import { useAutonomyStore } from '../store/autonomy';
 import { useConnectionStore } from '../store/connection';
 import { useLiveStore } from '../store/live';
 import { useModelStore } from '../store/model';
@@ -42,6 +43,24 @@ function StatusDots() {
       <span className={dot(broker === 'online', broker === 'connecting')} title={BROKER_TEXT[broker]} aria-label={BROKER_TEXT[broker]} />
       <span className={dot(sim === 'online', sim === 'unknown')} title={SIM_TEXT[sim]} aria-label={SIM_TEXT[sim]} />
     </span>
+  );
+}
+
+/** V22: who is in charge, always in sight during the demo; a click opens the regia on the switch. */
+function AutonomyBadge() {
+  const enabled = useAutonomyStore((s) => s.enabled);
+  const holds = useAutonomyStore((s) => s.holds.size);
+  if (enabled === null) return null;
+  const open = () => {
+    const ui = useUiStore.getState();
+    ui.setDebugTab('clock');
+    if (!ui.debugOpen) ui.toggleDebug();
+  };
+  return (
+    <button className={`autonomy-badge ${enabled ? 'is-auto' : 'is-manual'}`} onClick={open}
+      title="Sistema autonomo: apri la regia">
+      {enabled ? '● AUTONOMO' : '⏸ MANUALE — Planner in pausa'}{holds > 0 ? ` · ${holds} bloccati` : ''}
+    </button>
   );
 }
 
@@ -115,6 +134,7 @@ export function TopBar() {
         Modalità dati
       </button>
 
+      <AutonomyBadge />
       <ScenarioChips />
       <StatusDots />
     </header>

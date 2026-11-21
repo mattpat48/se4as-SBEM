@@ -5,7 +5,7 @@ import { useFrame } from '@react-three/fiber';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
-  batteryVisual, blindsCover, displayVisual, elevatorVisual, hvacFlow, lightLevel, parkState, sirenOn, smokeVentOpen,
+  batteryVisual, blindsCover, displayVisual, elevatorVisual, entranceLockVisual, hvacVisual, parkDisplayVisual, lightLevel, parkState, sirenOn, smokeVentOpen,
   stairLightsVisual, valveOpen, ventTurnsPerSecond, windowAngle,
 } from '../domain/actuatorVisual';
 import type { ApartmentGeom, BuildingGeom, ComplexLayout, Vec3 } from '../domain/layout';
@@ -17,6 +17,8 @@ import { useWalkStore } from '../store/walk';
 import { sashSpans } from '../domain/doors';
 import { approach, blink } from './anim';
 import { apartmentDevicePose, ROOM_LIGHTS } from '../domain/deviceAppearance';
+import { buildingPlacement } from '../domain/placement';
+import { ApartmentExtras } from './ApartmentExtras';
 import { ApartmentSensors } from './ApartmentSensors';
 import { DeviceShell } from './DeviceShell';
 import { planLocal } from './geom';
@@ -97,6 +99,9 @@ const deviceMat = () => fixedMat('device', () => new THREE.MeshStandardMaterial(
 const pipeMat = () => fixedMat('pipe', () => new THREE.MeshStandardMaterial({ color: '#a8a29e', metalness: 0.6, roughness: 0.4 }));
 const handleMat = () => fixedMat('handle', () => new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.4 }));
 
+const filterMat = () => fixedMat('hvac-filter', () => new THREE.MeshStandardMaterial({ color: '#22c55e', emissive: '#22c55e', emissiveIntensity: 1.2 }));
+const HVAC_FLOW_COLOR = { heat: '#f87171', cool: '#60a5fa', dry: '#a5f3fc', fan: '#cbd5e1' } as const;
+
 function useEmissive(color: string) {
   const material = useMemo(() => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0, roughness: 0.4 }), [color]);
   useLayoutEffect(() => () => material.dispose(), [material]);
@@ -174,6 +179,8 @@ export function InteriorActuators({ b, apt, realHeights = false }: {
   const vent = useRef<THREE.Mesh>(null);
   const handle = useRef<THREE.Mesh>(null);
   const flow = useRef<THREE.Group>(null);
+  const filterBars = useRef<(THREE.Mesh | null)[]>([]);
+  const boostArrow = useRef<THREE.Mesh>(null);
   const cur = useRef({ lamp: 0, handle: 0 });
   const [display, setDisplay] = useState({ visible: false, message: '', color: '#3b82f6' });
 
@@ -186,11 +193,17 @@ export function InteriorActuators({ b, apt, realHeights = false }: {
     if (vent.current) vent.current.rotation.y += 2 * Math.PI * ventTurnsPerSecond(stateOf(`${apt.id}.ventilation`)) * dt;
     c.handle = approach(c.handle, valveOpen(stateOf(`${apt.id}.gas_valve`)) ? 0 : Math.PI / 2, dt, Math.PI / 2);
     if (handle.current) handle.current.rotation.y = c.handle;
-    const f = hvacFlow(stateOf(`${apt.id}.hvac`));
+    const hv = hvacVisual(stateOf(`${apt.id}.hvac`));
     if (flow.current) {
-      flow.current.visible = f !== null;
-      flowMat.color.set(f === 'heat' ? '#f87171' : '#60a5fa');
-      flow.current.children.forEach((p, i) => { p.position.y = -((t * 0.8 + i / 5) % 1) * 0.85; });
+      flow.current.visible = hv.flow !== null;
+      flowMat.color.set(HVAC_FLOW_COLOR[hv.flow ?? 'cool']);
+      const speed = hv.boost ? 1.8 : 0.8;
+      flow.current.children.forEach((p, i) => { p.position.y = -((t * speed + i / 5) % 1) * 0.85; });
+    }
+    filterBars.current.forEach((m, i) => { if (m) m.visible = i < hv.filterBars; });
+    if (boostArrow.current) {
+      boostArrow.current.visible = hv.boost;
+      boostArrow.current.position.y = 0.22 + 0.05 * Math.sin(t * 6);
     }
     const dv = displayVisual(stateOf(`${apt.id}.resident_display`));
     displayMat.emissive.set(dv.visible ? dv.color : '#000000');
@@ -216,6 +229,11 @@ export function InteriorActuators({ b, apt, realHeights = false }: {
         <group ref={flow} position={[0, -0.2, 0.15]} visible={false}>
           {Array.from({ length: 5 }, (_, i) => <mesh key={i} material={flowMat} position={[(i - 2) * 0.15, 0, 0]}><sphereGeometry args={[0.05, 6, 4]} /></mesh>)}
         </group>
+        {[0, 1, 2].map((i) => (
+          <mesh key={i} ref={(m) => { filterBars.current[i] = m; }} geometry={UNIT_BOX} material={filterMat()} visible={false}
+            position={[0.3 - i * 0.06, 0.1, 0.13]} scale={[0.035, 0.05, 0.01]} />
+        ))}
+        <mesh ref={boostArrow} material={flowMat} position={[-0.3, 0.22, 0.13]} visible={false}><coneGeometry args={[0.05, 0.1, 8]} /></mesh>
       </group>
       <group position={at('ventilation')} rotation={[0, facing('ventilation'), 0]} userData={{ deviceId: `${apt.id}.ventilation` }}>
         <group rotation={[Math.PI / 2, 0, 0]}>
@@ -243,6 +261,7 @@ export function InteriorActuators({ b, apt, realHeights = false }: {
       <group position={at('water_flow')} rotation={[0, direction * -Math.PI / 2, 0]} userData={{ unitId: apt.id }}>
         <DeviceShell type="meters" />
       </group>
+      <ApartmentExtras b={b} apt={apt} realHeights={realHeights} />
       <group position={at('resident_display')} rotation={[0, direction * -Math.PI / 2, 0]} userData={{ deviceId: `${apt.id}.resident_display` }}>
         <DeviceShell type="resident_display" />
         <mesh geometry={UNIT_BOX} material={displayMat} position={[0, 0, 0.02]} scale={[0.25, 0.15, 0.008]} />
@@ -314,6 +333,10 @@ function BuildingActuators({ b }: { b: BuildingGeom }) {
   const cur = useRef({ open: 0 });
   const [dx, dz] = planLocal(b, (LIFT.u0 + LIFT.u1) / 2, LIFT.v1 - 2.4 + 0.02);   // lift doors face the landing (v = 8.5)
   const [bx, bz] = planLocal(b, 14.2, 9);
+  const lockAt = buildingPlacement('entrance_lock');
+  const [lx, lz] = planLocal(b, lockAt.u, lockAt.v);
+  const lockLed = useMemo(() => new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 2 }), []);
+  useLayoutEffect(() => () => { lockLed.dispose(); }, [lockLed]);
 
   useFrame(({ clock }, dt) => {
     const e = elevatorVisual(stateOf(`${b.id}.elevator`));
@@ -323,6 +346,10 @@ function BuildingActuators({ b }: { b: BuildingGeom }) {
     const [l, r] = doors.current;
     if (l) l.position.x = -0.45 - cur.current.open * 0.8;
     if (r) r.position.x = 0.45 + cur.current.open * 0.8;
+    const lk = entranceLockVisual(stateOf(`${b.id}.entrance_lock`));
+    const lc = lk.led === 'green' ? '#22c55e' : '#ef4444';
+    lockLed.color.set(lc); lockLed.emissive.set(lc);
+    lockLed.emissiveIntensity = lk.holdOpen ? 2.5 : 1.8;
     const bv = batteryVisual(stateOf(`${b.id}.battery`));
     if (bar.current) { bar.current.scale.y = Math.max(0.01, bv.fill * 1.2); bar.current.position.y = 0.2 + (bv.fill * 1.2) / 2; }
     if (arrow.current) {
@@ -338,6 +365,11 @@ function BuildingActuators({ b }: { b: BuildingGeom }) {
         <mesh ref={(m) => { doors.current[0] = m; }} geometry={UNIT_BOX} material={pipeMat()} position={[-0.45, 1.05, -0.05]} scale={[0.9, 2.1, 0.06]} />
         <mesh ref={(m) => { doors.current[1] = m; }} geometry={UNIT_BOX} material={pipeMat()} position={[0.45, 1.05, -0.05]} scale={[0.9, 2.1, 0.06]} />
         <mesh material={lamp} position={[0, 2.35, -0.05]}><sphereGeometry args={[0.1, 10, 6]} /></mesh>
+      </group>
+      <group position={[lx, lockAt.h as number, lz]} userData={{ deviceId: `${b.id}.entrance_lock` }}>
+        <mesh geometry={UNIT_BOX} material={deviceMat()} scale={[0.14, 0.22, 0.05]} />
+        <mesh material={lockLed} position={[0, 0.06, 0.03]}><sphereGeometry args={[0.025, 8, 6]} /></mesh>
+        <mesh geometry={UNIT_BOX} material={pipeMat()} position={[0, -0.04, 0.028]} scale={[0.08, 0.06, 0.01]} />
       </group>
       <group position={[bx, 0, bz]} userData={{ deviceId: `${b.id}.battery` }}>
         <mesh geometry={UNIT_BOX} material={deviceMat()} position={[0, 0.8, 0]} scale={[0.8, 1.6, 0.5]} />
@@ -382,9 +414,16 @@ function ParkActuators({ layout }: { layout: ComplexLayout }) {
   const lights = useRef<(THREE.PointLight | null)[]>([]);
   const jetMat = useMemo(() => new THREE.MeshBasicMaterial({ color: '#bae6fd', transparent: true, opacity: 0.55 }), []);
   const lampOn = useRef(0);
+  const screenMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#0f172a', emissive: '#000000', roughness: 0.3 }), []);
+  useLayoutEffect(() => () => { screenMat.dispose(); jetMat.dispose(); }, [screenMat, jetMat]);
+  const [screen, setScreen] = useState({ visible: false, message: '', color: '#3b82f6' });
 
   useFrame(({ clock }, dt) => {
     const t = clock.elapsedTime;
+    const pd = parkDisplayVisual(stateOf('park.park_display'));
+    screenMat.emissive.set(pd.visible ? pd.color : '#000000');
+    screenMat.emissiveIntensity = pd.visible ? 1.1 : 0;
+    if (pd.visible !== screen.visible || pd.message !== screen.message || pd.color !== screen.color) setScreen(pd);
     const on = parkState(stateOf('park.irrigation'));
     if (jets.current) {
       jets.current.visible = on;
@@ -407,6 +446,17 @@ function ParkActuators({ layout }: { layout: ComplexLayout }) {
             {Array.from({ length: 6 }, (_, k) => <mesh key={k} material={jetMat}><sphereGeometry args={[0.09, 6, 4]} /></mesh>)}
           </group>
         ))}
+      </group>
+      <group position={[layout.parkFixtures.display.x, 0, layout.parkFixtures.display.z]} rotation={[0, Math.PI / 4, 0]}
+        userData={{ deviceId: 'park.park_display' }}>
+        <mesh geometry={UNIT_BOX} material={pipeMat()} position={[0, 1.1, 0]} scale={[0.5, 2.2, 0.25]} castShadow />
+        <mesh geometry={UNIT_BOX} material={screenMat} position={[0, 1.45, 0.13]} scale={[0.42, 0.9, 0.02]} />
+        <mesh geometry={UNIT_BOX} material={screenMat} position={[0, 1.45, -0.13]} scale={[0.42, 0.9, 0.02]} />
+        {screen.visible && (
+          <Html center position={[0, 2.6, 0]} style={{ pointerEvents: 'none' }} zIndexRange={[16, 0]}>
+            <div className="label" style={{ background: screen.color, color: '#0f172a', borderColor: 'transparent' }}>🪧 {screen.message}</div>
+          </Html>
+        )}
       </group>
       {layout.parkFixtures.lamps.map((p, i) => (
         <group key={i} userData={{ deviceId: 'park.park_lights' }}>

@@ -3,7 +3,7 @@
 // the scene reads them every frame, React consumers follow `revision` (≤ 2 Hz).
 import { create } from 'zustand';
 import { clockFromMessage, type ClockState } from '../domain/clock';
-import type { ActiveScenario, ClockMsg, RawMsg, ScenariosMsg, StateMsg } from '../domain/messages';
+import type { ActiveScenario, ClockMsg, RawMsg, ScenarioCatalogEntry, ScenariosMsg, StateMsg } from '../domain/messages';
 
 export const HISTORY_MAX = 60;
 const REVISION_MIN_MS = 500;
@@ -16,6 +16,7 @@ interface LiveState {
   states: Map<string, ActuatorEntry>;
   clock: ClockState | null;
   scenarios: ActiveScenario[];
+  catalog: ScenarioCatalogEntry[];
   simulator: 'online' | 'offline' | 'unknown';
   discarded: number;
   revision: number;
@@ -51,6 +52,7 @@ export const useLiveStore = create<LiveState>()((set, get) => {
     states: new Map(),
     clock: null,
     scenarios: [],
+    catalog: [],
     simulator: 'unknown',
     discarded: 0,
     revision: 0,
@@ -77,7 +79,7 @@ export const useLiveStore = create<LiveState>()((set, get) => {
       const clock = clockFromMessage(msg, nowMs);
       if (clock) set({ clock });
     },
-    onScenarios: (msg) => set({ scenarios: msg.active }),
+    onScenarios: (msg) => set({ scenarios: msg.active, ...(msg.catalog.length ? { catalog: msg.catalog } : {}) }),
     setSimulator: (simulator) => set({ simulator }),
     countDiscarded: () => set((s) => ({ discarded: s.discarded + 1 })),
     resetLive() {

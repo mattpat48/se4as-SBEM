@@ -9,7 +9,12 @@ export interface ActiveScenario {
   scenario_id: string; scenario: string; target: string; params: Record<string, unknown>;
   started_at: number; sim_started_at: string;
 }
-export interface ScenariosMsg { active: ActiveScenario[] }
+export type ScenarioTargetKind = 'apartment' | 'complex' | 'complex_or_building' | 'sensor' | 'actuator';
+export interface ScenarioCatalogEntry {
+  scenario: string; target_kind: ScenarioTargetKind; params: Record<string, number | string | null>; required: string[];
+  enums?: Record<string, string[]>;
+}
+export interface ScenariosMsg { active: ActiveScenario[]; catalog: ScenarioCatalogEntry[] }
 
 export type CommandRule = { enum: string[] } | { min: number; max: number; integer?: boolean } | { string: true } | { bool: true };
 export interface SensorType { kind: 'sensor'; unit: string; valid_range: [number, number]; rest_value: number | null }
@@ -81,10 +86,29 @@ function parseActiveScenario(x: unknown): ActiveScenario | null {
     started_at: x.started_at, sim_started_at: x.sim_started_at };
 }
 
+const TARGET_KINDS: readonly string[] = ['apartment', 'complex', 'complex_or_building', 'sensor', 'actuator'];
+
+function parseCatalogEntry(x: unknown): ScenarioCatalogEntry | null {
+  if (!isObj(x) || !isStr(x.scenario) || !isStr(x.target_kind) || !TARGET_KINDS.includes(x.target_kind)
+    || !isObj(x.params) || !isStrArray(x.required)) return null;
+  if (!Object.values(x.params).every((v) => v === null || isNum(v) || isStr(v))) return null;
+  const entry: ScenarioCatalogEntry = { scenario: x.scenario, target_kind: x.target_kind as ScenarioTargetKind,
+    params: x.params as Record<string, number | string | null>, required: x.required };
+  if (x.enums !== undefined) {
+    if (!isObj(x.enums) || !Object.values(x.enums).every(isStrArray)) return null;
+    entry.enums = x.enums as Record<string, string[]>;
+  }
+  return entry;
+}
+
 export function parseScenarios(x: unknown): ScenariosMsg | null {
   if (!isObj(x) || !Array.isArray(x.active)) return null;
   const active = x.active.map(parseActiveScenario);
-  return active.every((a): a is ActiveScenario => a !== null) ? { active } : null;
+  if (!active.every((a): a is ActiveScenario => a !== null)) return null;
+  if (x.catalog === undefined) return { active, catalog: [] };
+  if (!Array.isArray(x.catalog)) return null;
+  const catalog = x.catalog.map(parseCatalogEntry);
+  return catalog.every((c): c is ScenarioCatalogEntry => c !== null) ? { active, catalog } : null;
 }
 
 function isRect(x: unknown): x is Rect {
@@ -128,4 +152,74 @@ export function parseModel(x: unknown): ComplexModelMsg | null {
 export function parseStatus(payload: Uint8Array | string): 'online' | 'offline' | null {
   const text = toText(payload).trim();
   return text === 'online' || text === 'offline' ? text : null;
+}
+
+// ---------------------------------------------------------------- V22: manager and regia contract
+
+export interface HoldInfo { device_id: string; since_ts: number; overridden: boolean }
+export interface AutonomyMsg { enabled: boolean; holds: HoldInfo[]; timestamp: number }
+export interface RiskMsg { area: string; unit_id: string; risk: string; severity: number; timestamp: number }
+/** A plan of Complex/plan, reduced to what the timeline shows (`commands` = number of commands sent). */
+export interface PlanMsg {
+  tier: 1 | 2; mode: string; unit_id: string; timestamp: number; commands: number;
+  hazard?: string; cleared_hazard?: string; selected_plan?: string;
+}
+export interface CommandOutcome { unit_id: string; device: string; command: Record<string, unknown>; result: string }
+export interface ExecutionMsg { plan_id: string; tier: number; unit_id: string; status: string; commands_sent: CommandOutcome[]; timestamp: number }
+export interface FaultInfo { mode: string; details?: string; timestamp: number }
+export interface FaultsMsg { faults: Record<string, FaultInfo>; timestamp: number }
+export interface ControlResultMsg { request_id: string; topic: string; status: 'ok' | 'rejected'; reason?: string; timestamp: number }
+
+export function parseAutonomy(x: unknown): AutonomyMsg | null {
+  if (!isObj(x) || typeof x.enabled !== 'boolean' || !Array.isArray(x.holds) || !isNum(x.timestamp)) return null;
+  const holds: HoldInfo[] = [];
+  for (const h of x.holds) {
+    if (!isObj(h) || !isStr(h.device_id) || !isNum(h.since_ts) || typeof h.overridden !== 'boolean') return null;
+    holds.push({ device_id: h.device_id, since_ts: h.since_ts, overridden: h.overridden });
+  }
+  return { enabled: x.enabled, holds, timestamp: x.timestamp };
+}
+
+export function parseRisk(x: unknown): RiskMsg | null {
+  if (!isObj(x) || !isStr(x.area) || !isStr(x.unit_id) || !isStr(x.risk) || !isNum(x.severity) || !isNum(x.timestamp)) return null;
+  return { area: x.area, unit_id: x.unit_id, risk: x.risk, severity: x.severity, timestamp: x.timestamp };
+}
+
+export function parsePlan(x: unknown): PlanMsg | null {
+  if (!isObj(x) || (x.tier !== 1 && x.tier !== 2) || !isStr(x.mode) || !isStr(x.unit_id) || !isNum(x.timestamp)) return null;
+  const sent = x.commands_sent;
+  const commands = Array.isArray(sent) ? sent.length : isObj(sent) ? Object.keys(sent).length : 0;
+  const msg: PlanMsg = { tier: x.tier, mode: x.mode, unit_id: x.unit_id, timestamp: x.timestamp, commands };
+  if (isStr(x.hazard)) msg.hazard = x.hazard;
+  if (isStr(x.cleared_hazard)) msg.cleared_hazard = x.cleared_hazard;
+  if (isStr(x.selected_plan)) msg.selected_plan = x.selected_plan;
+  return msg;
+}
+
+export function parseExecution(x: unknown): ExecutionMsg | null {
+  if (!isObj(x) || !isStr(x.plan_id) || !isNum(x.tier) || !isStr(x.unit_id) || !isStr(x.status)
+    || !Array.isArray(x.commands_sent) || !isNum(x.timestamp)) return null;
+  const out: CommandOutcome[] = [];
+  for (const c of x.commands_sent) {
+    if (!isObj(c) || !isStr(c.unit_id) || !isStr(c.device) || !isObj(c.command) || !isStr(c.result)) return null;
+    out.push({ unit_id: c.unit_id, device: c.device, command: c.command, result: c.result });
+  }
+  return { plan_id: x.plan_id, tier: x.tier, unit_id: x.unit_id, status: x.status, commands_sent: out, timestamp: x.timestamp };
+}
+
+export function parseFaults(x: unknown): FaultsMsg | null {
+  if (!isObj(x) || !isObj(x.faults) || !isNum(x.timestamp)) return null;
+  const faults: Record<string, FaultInfo> = {};
+  for (const [dev, f] of Object.entries(x.faults)) {
+    if (!isObj(f) || !isStr(f.mode) || !isNum(f.timestamp) || (f.details !== undefined && !isStr(f.details))) return null;
+    faults[dev] = isStr(f.details) ? { mode: f.mode, details: f.details, timestamp: f.timestamp } : { mode: f.mode, timestamp: f.timestamp };
+  }
+  return { faults, timestamp: x.timestamp };
+}
+
+export function parseControlResult(x: unknown): ControlResultMsg | null {
+  if (!isObj(x) || !isStr(x.request_id) || !isStr(x.topic) || (x.status !== 'ok' && x.status !== 'rejected') || !isNum(x.timestamp)) return null;
+  const msg: ControlResultMsg = { request_id: x.request_id, topic: x.topic, status: x.status, timestamp: x.timestamp };
+  if (isStr(x.reason)) msg.reason = x.reason;
+  return msg;
 }

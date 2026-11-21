@@ -79,6 +79,8 @@ def test_cascade_timeline(mgr):
 
 def test_to_message(mgr):
     sc = mgr.start("fire", "A-2-1", None, 1790440000.0, T0)
-    assert mgr.to_message() == {"active": [{"scenario_id": sc.scenario_id, "scenario": "fire", "target": "A-2-1",
-        "params": {}, "started_at": 1790440000.0, "sim_started_at": "2026-09-30T21:00:00"}]}
-    mgr.stop(sc.scenario_id); assert mgr.to_message() == {"active": []}
+    msg = mgr.to_message()
+    assert msg["active"] == [{"scenario_id": sc.scenario_id, "scenario": "fire", "target": "A-2-1",
+        "params": {}, "started_at": 1790440000.0, "sim_started_at": "2026-09-30T21:00:00"}]
+    assert msg["catalog"] == mgr.catalog()      # V22: the view reads the catalogue from here
+    mgr.stop(sc.scenario_id); assert mgr.to_message()["active"] == []

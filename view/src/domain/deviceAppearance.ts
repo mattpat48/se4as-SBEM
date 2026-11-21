@@ -20,6 +20,10 @@ const WALL_MOUNTS: Record<string, DevicePose> = {
   ventilation: {u:4.13,v:.6,h:2.4,rotationY:Math.PI/2},
   alarm: {u:9.4,v:6.36,h:2.4,rotationY:Math.PI},
   resident_display: {u:10.381,v:5.9,h:1.5,rotationY:-Math.PI/2},
+  pm2_5: {u:3.6,v:6.625,h:1.5,rotationY:0},
+  pm10: {u:4.0,v:6.625,h:1.5,rotationY:0},
+  smart_plug: {u:10.38,v:4.4,h:.3,rotationY:-Math.PI/2},
+  water_valve: {u:6.15,v:.75,h:.45,rotationY:0},
 };
 export function apartmentDevicePose(type: string, immersive=false): DevicePose|null {
   const p = APARTMENT_PLACEMENTS[type];

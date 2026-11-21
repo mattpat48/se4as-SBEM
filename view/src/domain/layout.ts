@@ -1,7 +1,7 @@
 // Model → scene coordinates (view spec §7.1–§7.3). Scene: X = x_m (east), Z = −y_m, Y up.
 import type { ComplexModelMsg, Rect, Unit } from './messages';
 import {
-  ANDRONE_EXIT_SIGN, APARTMENT_PLACEMENTS, IRRIGATION_HEADS, PARK_LAMPS, buildingPlacement, parkPlacement,
+  ANDRONE_EXIT_SIGN, APARTMENT_PLACEMENTS, IRRIGATION_HEADS, PARK_DISPLAY, PARK_LAMPS, buildingPlacement, parkPlacement,
   stairwellPlacement, type BuildingPoint,
 } from './placement';
 import { PLAN_D, PLAN_W, PLINTH_M, mirror } from './plan';
@@ -18,7 +18,7 @@ export interface DevicePlacement {
   deviceId: string; unitId: string; type: string; kind: 'sensor' | 'actuator';
   position: Vec3 | null; distributed?: Distribution;
 }
-export interface ParkFixtures { station: Vec3; irrigation: Vec3[]; lamps: Vec3[]; signs: Vec3[] }
+export interface ParkFixtures { station: Vec3; irrigation: Vec3[]; lamps: Vec3[]; signs: Vec3[]; display: Vec3 }
 export interface ComplexLayout {
   buildings: BuildingGeom[]; apartments: ApartmentGeom[]; park: RectGeom; parking: RectGeom;
   chargers: { id: string; position: Vec3 }[]; devices: Map<string, DevicePlacement>;
@@ -125,6 +125,7 @@ export function buildComplexLayout(m: ComplexModelMsg): ComplexLayout {
     station: parkPoint({ e: 26, n: -21 }, 0),
     irrigation: IRRIGATION_HEADS.map((p) => parkPoint(p, 0)),
     lamps: PARK_LAMPS.map((p) => parkPoint(p, 0)),
+    display: parkPoint(PARK_DISPLAY, 0),
     signs: [
       ...buildings.map((b) => planToWorld(b, ANDRONE_EXIT_SIGN.u, ANDRONE_EXIT_SIGN.v, 0, 0, false)),
       parkPoint({ e: 0, n: 0 }, 0),

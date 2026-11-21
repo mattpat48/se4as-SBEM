@@ -30,6 +30,15 @@ def _decode(payload: bytes | str) -> object:
         return None
 
 
+
+_PLANNER_CONTROL_TOPICS = {f"{ROOT}/control/autonomy", f"{ROOT}/control/hold", f"{ROOT}/control/result"}
+
+
+def _without_request_id(payload: object) -> object:
+    if isinstance(payload, dict) and "request_id" in payload:
+        return {k: v for k, v in payload.items() if k != "request_id"}
+    return payload
+
 class SimulatorService:
     def __init__(self, sim: Simulation, client, settings: dict):
         self.sim = sim
@@ -106,22 +115,40 @@ class SimulatorService:
             self._publish_states(now, only_changed=True)
         elif topic == f"{ROOT}/control/scenario":
             payload = _decode(raw)
+            ctrl = _without_request_id(payload)
             try:
-                self.sim.handle_scenario_control(payload, now)
+                self.sim.handle_scenario_control(ctrl, now)
             except ScenarioError as exc:
                 log.warning("controllo scenario ignorato (%s): %r", exc, payload)
+                self._publish_result(payload, topic, now, str(exc))
                 return
             self.publish_scenarios()
+            self._publish_result(payload, topic, now)
         elif topic == f"{ROOT}/control/clock":
             payload = _decode(raw)
+            ctrl = _without_request_id(payload)
             try:
-                self.sim.handle_clock_control(payload)
+                self.sim.handle_clock_control(ctrl)
             except ValueError as exc:
                 log.warning("controllo orologio ignorato (%s): %r", exc, payload)
+                self._publish_result(payload, topic, now, str(exc))
                 return
             self._publish_clock(now)
+            self._publish_result(payload, topic, now)
+        elif topic in _PLANNER_CONTROL_TOPICS:
+            return                                  # handled by the Planner (V22)
         else:
             log.warning("topic non gestito: %s", topic)
+
+    def _publish_result(self, payload: object, topic: str, now: float, reason: str | None = None) -> None:
+        """Answer a control message that carries a request_id on Complex/control/result (V22)."""
+        if not isinstance(payload, dict) or not isinstance(payload.get("request_id"), str):
+            return
+        msg = {"request_id": payload["request_id"], "topic": topic,
+               "status": "rejected" if reason else "ok", "timestamp": now}
+        if reason:
+            msg["reason"] = reason
+        self._publish(f"{ROOT}/control/result", msg, 1, False)
 
     # ------------------------------------------------------------------ loop
 

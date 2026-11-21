@@ -1,7 +1,9 @@
 // Test helper: puts every store back to its initial state.
+import { useAutonomyStore } from '../store/autonomy';
 import { useConnectionStore } from '../store/connection';
 import { useLiveStore } from '../store/live';
 import { useModelStore } from '../store/model';
+import { useTimelineStore } from '../store/timeline';
 import { useUiStore } from '../store/ui';
 import { useWalkStore } from '../store/walk';
 
@@ -11,6 +13,7 @@ const initial = {
   ui: useUiStore.getState(),
   connection: useConnectionStore.getState(),
   walk: useWalkStore.getState(),
+  autonomy: useAutonomyStore.getState(),
 };
 
 export function resetStores(): void {
@@ -19,4 +22,6 @@ export function resetStores(): void {
   useUiStore.setState(initial.ui, true);
   useConnectionStore.setState(initial.connection, true);
   useWalkStore.setState({ ...initial.walk, doors: {} }, true);
+  useAutonomyStore.setState({ ...initial.autonomy, holds: new Map(), pending: new Map() }, true);
+  useTimelineStore.getState().reset();
 }

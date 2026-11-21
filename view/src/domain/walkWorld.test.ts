@@ -65,3 +65,9 @@ test('the enlarged garden supports the walker, furniture blocks, and entrance ra
   // The EV parking remains on ground level, outside the raised lawn.
   expect(surfacesAt(world, layout.parking.center.x, layout.parking.center.z)).toEqual([0]);
 });
+
+test('V22: the park display totem is an obstacle', () => {
+  const world = buildWalkWorld(layout, null);
+  const d = layout.parkFixtures.display;
+  expect(blockedAt(world, d.x, d.z, 0.2, 0.18, closedEnv)).toBe(true);
+});

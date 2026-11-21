@@ -10,7 +10,7 @@ const layout = buildComplexLayout(fixtureModel as unknown as ComplexModelMsg);
 test('cutaway sensors occupy their actual floor and preserve mirrored anchors in every building', () => {
   for (const floor of [0, 1, 2, 3]) {
     const batches = buildSensorBatches(layout, floor);
-    expect(batches.size).toBe(12);
+    expect(batches.size).toBe(14);   // V22: + pm2_5, pm10
     for (const [type, instances] of batches) {
       expect(instances).toHaveLength(8);
       for (const instance of instances) {
@@ -35,7 +35,7 @@ test('no apartment fixtures appear on solid or ghost floors', () => {
 
 test('first-person sensors cover every apartment of the open building at full mounting heights (V21)', () => {
   const batches=buildSensorBatches(layout,null,'B');
-  expect(batches.size).toBe(12);
+  expect(batches.size).toBe(14);   // V22: + pm2_5, pm10
   for(const [type,instances] of batches) {
     expect(instances).toHaveLength(8);
     expect(instances.every((i)=>i.id.startsWith('B-'))).toBe(true);
@@ -47,7 +47,7 @@ test('first-person sensors cover every apartment of the open building at full mo
 
 test('the 3D cut floor, with whole walls, uses the real mounting heights of every apartment (V20)', () => {
   const batches = buildSensorBatches(layout, 2, null, true);
-  expect(batches.size).toBe(12);
+  expect(batches.size).toBe(14);   // V22: + pm2_5, pm10
   for (const [type, instances] of batches) {
     expect(instances).toHaveLength(8);
     const pose = apartmentDevicePose(type, true)!;

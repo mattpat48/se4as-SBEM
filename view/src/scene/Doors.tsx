@@ -4,11 +4,14 @@
 import { useFrame } from '@react-three/fiber';
 import { useMemo, useRef } from 'react';
 import * as THREE from 'three';
+import { entranceLockVisual } from '../domain/actuatorVisual';
 import { DOOR_OPEN_S, doorLeaves, type DoorSpec } from '../domain/doors';
+import { isParkPortone } from '../domain/entranceLock';
 import type { BuildingGeom } from '../domain/layout';
 import { PLINTH_M } from '../domain/plan';
 import { CORE_SLAB_M } from '../domain/stairs';
 import { APT_SLAB_M } from '../domain/walkWorld';
+import { useLiveStore } from '../store/live';
 import { doorOpenness, isDoorOpen, useWalkStore } from '../store/walk';
 import { planLocal } from './geom';
 import { UNIT_BOX, fixedMat, mat } from './materials';
@@ -30,8 +33,10 @@ export function Doors({ b, doors }: { b: BuildingGeom; doors: DoorSpec[] }) {
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     const state = useWalkStore.getState().doors;
+    const states = useLiveStore.getState().states;
     leaves.forEach((l, i) => {
-      const target = isDoorOpen(state, l.door.id, l.door.defaultOpen) ? 1 : 0;
+      const forced = isParkPortone(l.door.id) && entranceLockVisual(states.get(`${l.door.building}.entrance_lock`)?.state ?? {}).holdOpen;
+      const target = forced || isDoorOpen(state, l.door.id, l.door.defaultOpen) ? 1 : 0;
       const prev = doorOpenness.get(l.door.id) ?? (l.door.defaultOpen ? 1 : 0);
       const now = l.index === 0 ? Math.max(0, Math.min(1, prev + Math.sign(target - prev) * dt / DOOR_OPEN_S)) : prev;
       if (l.index === 0) doorOpenness.set(l.door.id, Math.abs(now - target) < 1e-3 ? target : now);

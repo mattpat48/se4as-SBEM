@@ -1,6 +1,6 @@
 // Where each device sits (view spec §7.3). Apartment positions are for interno 1,
 // in plan metres, with height from the floor ('ceiling' = floor height − 0.3).
-import { ANDRONE, LIFT, PARAPET_M, type RoomId } from './plan';
+import { ANDRONE, LIFT, PARAPET_M, PLAN_D, type RoomId } from './plan';
 
 export type ApartmentPlacement =
   | { room: RoomId; u: number; v: number; h: number | 'ceiling' }
@@ -27,7 +27,20 @@ export const APARTMENT_PLACEMENTS: Record<string, ApartmentPlacement> = {
   gas_valve: { room: 'living', u: 1.0, v: 11.6, h: 0.5 },
   alarm: { room: 'hall', u: 8.2, v: 4.1, h: 'ceiling' },
   resident_display: { room: 'hall', u: 10.3, v: 5.9, h: 1.5 },
+  // V22: devices of commit 7011681.
+  pm2_5: { room: 'living', u: 3.6, v: 6.6, h: 1.5 },
+  pm10: { room: 'living', u: 4.0, v: 6.6, h: 1.5 },
+  sprinkler: { room: 'living', u: 3.25, v: 9.25, h: 'ceiling' },       // anchor = living-room head of SPRINKLER_HEADS
+  water_valve: { room: 'bath', u: 6.15, v: 0.75, h: 0.45 },             // under the boiler
+  boiler: { room: 'bath', u: 6.15, v: 0.35, h: 1.4 },                   // the boiler of furniture.ts
+  smart_plug: { room: 'hall', u: 10.3, v: 4.4, h: 0.3 },                // below the meters
 };
+
+/** Ceiling heads of the sprinkler (one device): plan metres of interno 1, away from the room lights. */
+export const SPRINKLER_HEADS: { room: RoomId; u: number; v: number }[] = [
+  { room: 'living', u: 3.25, v: 9.25 }, { room: 'bedroom', u: 8.5, v: 9.25 },
+  { room: 'bedroom2', u: 2.0, v: 2.25 }, { room: 'hall', u: 7.25, v: 4.75 },
+];
 
 /** A point in a building: plan (u, v), floor, and height above that floor. */
 export interface BuildingPoint { u: number; v: number; floor: number | 'top' | 'roof'; h: number | 'ceiling' }
@@ -51,6 +64,7 @@ export function buildingPlacement(type: string): BuildingPoint {
     case 'pv_power': return { u: 20, v: 6, floor: 'roof', h: 0.4 };
     case 'elevator': return { ...center(LIFT), floor: 0, h: 1.2 };
     case 'battery': return { u: 14.2, v: 9, floor: 0, h: 0.8 };
+    case 'entrance_lock': return { u: 15.7, v: PLAN_D + 0.08, floor: 0, h: 1.3 };   // reader beside the park portone, outside
     default: return { ...center(ANDRONE), floor: 0, h: 1 };
   }
 }
@@ -61,6 +75,8 @@ export const STATION_SENSORS = ['temperature', 'humidity', 'rain_level', 'wind_s
 export const IRRIGATION_HEADS = [{ e: 18, n: 12 }, { e: -18, n: 12 }, { e: 18, n: -12 }, { e: -18, n: -12 }, { e: 0, n: 18 }, { e: 0, n: -18 }];
 export const PARK_LAMPS = [{ e: 14, n: 6 }, { e: -14, n: -6 }, { e: 6, n: -14 }, { e: -6, n: 14 }, { e: -24, n: 20 }, { e: 24, n: -20 }];
 export const SOIL_PROBE = { e: -10, n: 8 };
+/** Totem of the park display (V22): on the grass beside the fountain, inside the ring path. */
+export const PARK_DISPLAY = { e: 4, n: 7 };
 
 /** Park devices: height above ground, or a distributed set of fixtures. */
 export function parkPlacement(type: string): { at: { e: number; n: number }; h: number } | { distributed: 'heads' | 'posts' | 'signs' } {
@@ -72,6 +88,8 @@ export function parkPlacement(type: string): { at: { e: number; n: number }; h: 
     case 'irrigation': return { distributed: 'heads' };
     case 'park_lights': return { distributed: 'posts' };
     case 'evacuation_signs': return { distributed: 'signs' };
+    case 'park_display': return { at: PARK_DISPLAY, h: 1.6 };
+    case 'fountain_pump': return { at: { e: 0, n: 0 }, h: 0.8 };
     default: return { at: { e: 0, n: 0 }, h: 1 };
   }
 }

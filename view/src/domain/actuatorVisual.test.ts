@@ -36,3 +36,54 @@ test('stairwell, building, park, parking', () => {
   expect(chargerVisual({ mode: 'pause', car_connected: true }, 0)).toEqual({ car: true, led: 'steady' });
   expect(chargerVisual({ mode: 'charge', car_connected: false }, 0)).toEqual({ car: false, led: 'off' });
 });
+
+// ---------------------------------------------------------------- V22: new actuators
+import {
+  boilerVisual, entranceLockVisual, fountainVisual, hvacVisual, parkDisplayVisual, smartPlugVisual, sprinklerVisual,
+  waterValveVisual,
+} from './actuatorVisual';
+
+test('sprinkler sprays only with real flow; commanded without flow shows the fault LED', () => {
+  expect(sprinklerVisual({ state: 'on', flow_l_min: 25 })).toEqual({ spraying: true, faultLed: false });
+  expect(sprinklerVisual({ state: 'on', flow_l_min: 0 })).toEqual({ spraying: false, faultLed: true });
+  expect(sprinklerVisual({ state: 'off', flow_l_min: 0 })).toEqual({ spraying: false, faultLed: false });
+  expect(sprinklerVisual({ state: 'on' })).toEqual({ spraying: true, faultLed: false });   // older simulator: no extra
+});
+
+test('entrance lock', () => {
+  expect(entranceLockVisual({ mode: 'locked' })).toEqual({ led: 'red', holdOpen: false });
+  expect(entranceLockVisual({ mode: 'unlocked' })).toEqual({ led: 'green', holdOpen: false });
+  expect(entranceLockVisual({ mode: 'hold_open' })).toEqual({ led: 'green', holdOpen: true });
+  expect(entranceLockVisual({})).toEqual({ led: 'red', holdOpen: false });
+});
+
+test('water valve', () => {
+  expect(waterValveVisual({ position: 'open', downstream_l_min: 4 })).toEqual({ open: true, flowing: true });
+  expect(waterValveVisual({ position: 'closed', downstream_l_min: 0 })).toEqual({ open: false, flowing: false });
+  expect(waterValveVisual({ position: 'open' })).toEqual({ open: true, flowing: false });
+});
+
+test('boiler: LED from mode, flame from the burner (or power when the extra is missing)', () => {
+  expect(boilerVisual({ mode: 'eco', burner: 'off' }, 0)).toEqual({ led: 'eco', flame: false });
+  expect(boilerVisual({ mode: 'on', burner: 'on' }, 0)).toEqual({ led: 'on', flame: true });
+  expect(boilerVisual({ mode: 'off', burner: 'off' }, 0)).toEqual({ led: 'off', flame: false });
+  expect(boilerVisual({ mode: 'on' }, 80)).toEqual({ led: 'on', flame: true });
+});
+
+test('smart plug, fountain, park display', () => {
+  expect(smartPlugVisual({ shed: true, shed_w: 2000 })).toEqual({ shed: true, shedW: 2000 });
+  expect(smartPlugVisual({ shed: false })).toEqual({ shed: false, shedW: 0 });
+  expect([fountainVisual({ state: 'on', powered: true }), fountainVisual({ state: 'on', powered: false }),
+    fountainVisual({ state: 'off', powered: true }), fountainVisual({ state: 'on' })]).toEqual([true, false, false, true]);
+  expect(parkDisplayVisual({ message: 'Allerta', level: 'warning', powered: true }))
+    .toEqual({ visible: true, color: '#eab308', message: 'Allerta' });
+  expect(parkDisplayVisual({ message: 'Allerta', level: 'warning', powered: false }).visible).toBe(false);
+});
+
+test('hvac extended', () => {
+  expect(hvacVisual({ mode: 'dry', filter_level: 2, boost: true, boost_remaining_s: 120.5 }))
+    .toEqual({ flow: 'dry', filterBars: 2, boost: true, boostRemainingS: 120.5 });
+  expect(hvacVisual({ mode: 'fan' }).flow).toBe('fan');
+  expect(hvacVisual({ mode: 'off', filter_level: 9 })).toEqual({ flow: null, filterBars: 3, boost: false, boostRemainingS: 0 });
+  expect(hvacVisual({ mode: 'heat' }).flow).toBe('heat');
+});

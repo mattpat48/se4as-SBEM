@@ -16,7 +16,7 @@ beforeEach(resetStores);
 
 test('model indexes all devices', () => {
   loadModel();
-  expect(useModelStore.getState().devices.size).toBe(697);   // 414 sensors + 283 actuators
+  expect(useModelStore.getState().devices.size).toBe(895);   // 478 sensors + 417 actuators (V22)
   expect(useModelStore.getState().devices.get('A-2-1.co2'))
     .toEqual({ deviceId: 'A-2-1.co2', unitId: 'A-2-1', area: 'A', type: 'co2', kind: 'sensor' });
   expect(useModelStore.getState().version).toBe(1);
@@ -100,7 +100,7 @@ test('revision is bumped at most every 500 ms', () => {
 test('ui defaults and clearSelection', () => {
   const ui = useUiStore.getState();
   expect([ui.mode, ui.building, ui.floor, ui.selectedUnit, ui.selectedDevice, ui.heatQuantity, ui.heatOn, ui.dataMode, ui.debugOpen, ui.debugTab])
-    .toEqual(['3d', null, null, null, null, 'temperature', true, false, false, 'commands']);
+    .toEqual(['3d', null, null, null, null, 'temperature', true, false, false, 'actuators']);   // V22: the regia opens on the actuators
   ui.selectUnit('A-2-1'); ui.selectDevice('A-2-1.window'); useUiStore.getState().clearSelection();
   expect([useUiStore.getState().selectedUnit, useUiStore.getState().selectedDevice]).toEqual([null, null]);
 });

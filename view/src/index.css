@@ -53,7 +53,7 @@ button, select, input { font: inherit; }
   background: rgb(15 23 42 / 0.82); color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 5px 10px;
 }
 .debug {
-  position: fixed; left: 232px; bottom: 16px; z-index: 35; width: 380px; max-height: calc(100vh - 80px); overflow: auto;
+  position: fixed; left: 232px; bottom: 16px; z-index: 35; width: 440px; max-height: calc(100vh - 80px); overflow: auto;
   background: rgb(15 23 42 / 0.94); color: #e2e8f0; border: 1px solid #334155; border-radius: 10px;
   box-shadow: 0 12px 32px rgb(0 0 0 / 0.45); padding: 12px 14px; font-size: 13px;
 }
@@ -155,3 +155,40 @@ canvas { touch-action: none; }
 .walk-jump select { background: #263649; color: #e8edf3; border: 1px solid #52616e; border-radius: 4px; padding: 2px 4px; }
 .walk-heading .walk-jump button { justify-self: auto; padding: 3px 10px; color: #172333; background: #d8b77e; border-radius: 4px; }
 .walk-heading .walk-notice { color: #fde68a; font-weight: 600; }
+
+/* ---------------------------------------------------------------- V22: regia */
+.regia .segmented button { padding: 3px 7px; }
+.regia__check { display: flex; gap: 6px; align-items: center; color: #94a3b8; }
+.regia__device { border: 1px solid #1e293b; border-radius: 8px; padding: 6px 8px; display: flex; flex-direction: column; gap: 5px; }
+.regia__device.is-held { border-color: #f59e0b; }
+.regia__device header { display: flex; gap: 8px; align-items: center; }
+.regia__name { background: none !important; border: none !important; color: #f8fafc; font-weight: 600; padding: 0 !important; }
+.regia__state { flex: 1; color: #94a3b8; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.regia__ack.is-ok { color: #86efac; } .regia__ack.is-rejected, .regia__ack.is-no_ack { color: #fca5a5; } .regia__ack.is-pending { color: #cbd5e1; }
+.regia__lock { padding: 1px 6px !important; }
+.regia__lock.is-on { background: #78350f !important; border-color: #f59e0b !important; }
+.regia__controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.regia__controls > button.is-on, .debug__actions > button.is-on { background: #f59e0b; color: #111827; border-color: #f59e0b; }
+.regia__num { display: inline-flex; gap: 6px; align-items: center; color: #94a3b8; }
+.regia__num input[type=range] { width: 110px; }
+.regia__value { min-width: 30px; color: #e2e8f0; }
+.regia__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.regia__list li { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.regia__link { background: none !important; border: none !important; color: #93c5fd; padding: 0 !important; cursor: pointer; }
+.regia__tag { font-size: 11px; color: #fbbf24; }
+.regia__switch { width: 100%; padding: 10px !important; font-weight: 700; font-size: 14px; }
+.regia__switch.is-on { background: #14532d !important; border-color: #22c55e !important; color: #dcfce7 !important; }
+.regia__switch.is-off { background: #7f1d1d !important; border-color: #ef4444 !important; color: #fee2e2 !important; }
+.regia__warn { margin: 0; color: #fbbf24; }
+.regia__timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; max-height: 55vh; overflow: auto; }
+.regia__timeline li { display: grid; grid-template-columns: 62px 58px 1fr; gap: 6px; font-size: 12px; align-items: baseline; }
+.regia__timeline time { color: #64748b; font-variant-numeric: tabular-nums; }
+.regia__timeline .is-risk, .regia__timeline .is-fault, .regia__timeline .is-bad { color: #fca5a5; }
+.regia__timeline .is-risk_cleared, .regia__timeline .is-fault_cleared { color: #86efac; }
+.regia__timeline .is-plan { color: #fde68a; }
+.regia__timeline .is-no_action, .regia__timeline .is-autonomy { color: #fdba74; font-weight: 600; }
+.autonomy-badge { border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 700; cursor: pointer; border: 1px solid transparent; }
+.autonomy-badge.is-auto { background: #14532d; color: #dcfce7; border-color: #22c55e; }
+.autonomy-badge.is-manual { background: #7f1d1d; color: #fee2e2; border-color: #ef4444; animation: label-pulse 0.9s ease-in-out infinite alternate; }
+@media (prefers-reduced-motion: reduce) { .autonomy-badge.is-manual { animation: none; } }
+@media (max-width: 720px) { .debug { left: 8px; right: 8px; width: auto; } }

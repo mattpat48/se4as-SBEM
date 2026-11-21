@@ -1,6 +1,6 @@
 import { FURNITURE, furnitureForFloor } from './furniture';
 import { PEOPLE_SLOTS } from './people';
-import { APARTMENT_PLACEMENTS } from './placement';
+import { APARTMENT_PLACEMENTS, SPRINKLER_HEADS } from './placement';
 import { BALCONY, CUT_WALL_M, ENTRY_DOOR, INTERIOR_WALLS, ROOMS, type PlanRect } from './plan';
 
 const overlaps = (a: PlanRect, b: PlanRect) =>
@@ -96,5 +96,13 @@ test('first person restores full-height cabinets and showers without changing fo
     expect([f.u0,f.u1,f.v0,f.v1]).toEqual([original.u0,original.u1,original.v0,original.v1]);
     expect(f.h).toBeLessThan(2.9);
     if(f.sectioned) expect(f.h).toBeGreaterThan(1.1);
+  }
+});
+
+test('V22 sprinkler heads hang from the ceiling of four rooms, clear of the room lights', () => {
+  expect(SPRINKLER_HEADS.map((h) => h.room)).toEqual(['living', 'bedroom', 'bedroom2', 'hall']);
+  for (const h of SPRINKLER_HEADS) {
+    const r = ROOMS.find((x) => x.id === h.room && h.u >= x.u0 && h.u <= x.u1 && h.v >= x.v0 && h.v <= x.v1);
+    expect(r, h.room).toBeDefined();
   }
 });

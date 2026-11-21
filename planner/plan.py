@@ -15,6 +15,7 @@ import copy
 import json
 import logging
 import os
+import re
 import threading
 import time
 from collections import defaultdict
@@ -40,6 +41,25 @@ logger = logging.getLogger("planner")
 DEFAULT_POLICIES_PATH = Path("/app/config/policies.json")
 LOCAL_POLICIES_PATH = Path(__file__).resolve().parents[1] / "config" / "policies.json"
 
+
+_DEVICE_ID = re.compile(r"^[A-Za-z0-9_-]+\.[a-z0-9_]+$")
+
+
+def _area_of(unit_id: str) -> str:
+    """Area of a unit id: A-2-1, A-S, A, EV-A -> A; park -> park."""
+    if unit_id.startswith("EV-"):
+        return unit_id[3:]
+    return unit_id.split("-")[0]
+
+
+def _results_from_commands(unit_id: str, commands) -> list[dict]:
+    """Outcomes when only the sent commands are known (assumed ok): Tier 1 list or Tier 2 dict."""
+    if isinstance(commands, dict):
+        return [{"unit_id": unit_id, "device": d, "command": c, "result": "ok"} for d, c in commands.items()]
+    if isinstance(commands, list):
+        return [{"unit_id": c.get("unit_id", unit_id), "device": c.get("device"), "command": c.get("command"),
+                 "result": c.get("result", "ok")} for c in commands if isinstance(c, dict)]
+    return []
 
 def _parse_hour(val: object, default: int) -> int:
     if isinstance(val, (int, float)) and not isinstance(val, bool):
@@ -182,6 +202,14 @@ class TwoTierPlanner:
         self.building_last_plan_ts: dict[str, float] = {}
         self.fountain_cutoff_until_ts = 0.0
 
+        # V22: human in the loop. Autonomy OFF pauses both tiers; holds keep a device manual
+        # (Tier 2 plans around it, Tier 1 overrides it).
+        self.autonomy_enabled = True
+        self.holds: dict[str, dict] = {}            # "unit.device" -> {"since_ts", "overridden"}
+        self.pending_restores: list[tuple[str, str, str]] = []
+        self._results_buf: list[dict] | None = None     # outcomes of the commands of the plan being built
+        self._published_faults: dict[str, dict] = {}    # unit_id -> {device: mode}
+
     def is_tier1_active(self, area: str, unit_id: str) -> bool:
         """Return True if Tier 1 Safety Shield is currently active for this unit or complex."""
         with self._lock:
@@ -193,8 +221,33 @@ class TwoTierPlanner:
                 return True
             return False
 
-    def _send_cmd(self, area: str, unit_id: str, device: str, command: dict, timeout: float = 0.3):
+    @staticmethod
+    def _ack_result(ack) -> str:
+        if ack is None:
+            return "no_ack"
+        status = ack.get("status") if isinstance(ack, dict) else None
+        return status if status in ("ok", "skipped") else "rejected"
+
+    def _send_cmd(self, area: str, unit_id: str, device: str, command: dict, timeout: float = 0.3,
+                  safety: bool = False):
+        ack = self._send_cmd_inner(area, unit_id, device, command, timeout, safety)
+        if self._results_buf is not None:
+            self._results_buf.append({"unit_id": unit_id, "device": device, "command": copy.deepcopy(command),
+                                      "result": self._ack_result(ack)})
+        return ack
+
+    def _send_cmd_inner(self, area: str, unit_id: str, device: str, command: dict, timeout: float,
+                        safety: bool):
         now = time.time()
+        if not self.autonomy_enabled:
+            return {"status": "skipped", "reason": "autonomy_off"}
+        hold = self.holds.get(f"{unit_id}.{device}")
+        if hold is not None:
+            if not safety:
+                return {"status": "skipped", "reason": "held"}
+            if not hold["overridden"]:
+                hold["overridden"] = True
+                self.publish_autonomy()
         if self.adapter is None:
             ack = {"status": "ok", "state": command}
         else:
@@ -216,19 +269,22 @@ class TwoTierPlanner:
         return ack
 
     def _publish_plan(self, area: str, unit_id: str, plan_payload: dict) -> None:
-        cmds_sent = plan_payload.get("commands_sent")
-        if cmds_sent:
-            n_cmds = len(cmds_sent)
+        results = plan_payload.pop("command_results", None)
+        if results is None:
+            results = _results_from_commands(unit_id, plan_payload.get("commands_sent"))
+        counted = [r for r in results if r["result"] != "skipped"]
+        if counted:
+            n_ok = sum(1 for r in counted if r["result"] == "ok")
             exec_report = {
                 "plan_id": plan_payload.get("plan_id") or f"{area}-{unit_id}-{int(plan_payload.get('timestamp', time.time()) * 1000)}",
                 "tier": plan_payload.get("tier", 2),
                 "area": area,
                 "unit_id": unit_id,
                 "mode": plan_payload.get("mode", "adaptation"),
-                "status": "ok",
-                "commands_total": n_cmds,
-                "commands_ok": n_cmds,
-                "commands_sent": cmds_sent,
+                "status": "ok" if n_ok == len(counted) else ("failed" if n_ok == 0 else "partial"),
+                "commands_total": len(counted),
+                "commands_ok": n_ok,
+                "commands_sent": results,
                 "timestamp": plan_payload.get("timestamp", time.time()),
             }
             with self.executor._lock:
@@ -244,6 +300,8 @@ class TwoTierPlanner:
                 )
             except Exception as exc:
                 logger.debug(f"Failed to publish plan on Complex/plan/{area}/{unit_id}: {exc}")
+        if plan_payload.get("tier") == 1:
+            self._publish_faults_if_changed()
 
     def _compute_park_display_state(self) -> dict:
         """Aggregate active complex/building hazards and park warnings by priority into a park_display command."""
@@ -301,6 +359,8 @@ class TwoTierPlanner:
         """Tier 1 Deterministic Event-Condition-Action (ECA) safety shield."""
         now = time.time()
         with self._lock:
+            if not self.autonomy_enabled:
+                return self._record_risk_paused(area, unit_id, risk_name, severity, details)
             prev_sev = self.active_hazards[area][unit_id].get(risk_name, 0)
             if severity > 0:
                 self.active_hazards[area][unit_id][risk_name] = severity
@@ -309,9 +369,10 @@ class TwoTierPlanner:
                 # Execute immediately on new hazard or severity escalation, or refresh every 30s
                 if prev_sev == 0 or severity > prev_sev or (now - last_sent) >= 30.0:
                     self.last_tier1_dispatch[(area, unit_id, risk_name)] = now
-                    commands_executed = self._execute_tier1_mitigation(area, unit_id, risk_name, severity, details)
+                    commands_executed, results = self._collecting(
+                        self._execute_tier1_mitigation, area, unit_id, risk_name, severity, details)
                 else:
-                    commands_executed = []
+                    commands_executed, results = [], []
 
                 plan_info = {
                     "tier": 1,
@@ -322,6 +383,7 @@ class TwoTierPlanner:
                     "severity": severity,
                     "details": details or {},
                     "commands_sent": commands_executed,
+                    "command_results": results,
                     "timestamp": now,
                 }
                 self._publish_plan(area, unit_id, plan_info)
@@ -332,7 +394,7 @@ class TwoTierPlanner:
                     del self.active_hazards[area][unit_id][risk_name]
                     self.active_hazard_details[area][unit_id].pop(risk_name, None)
                     self.last_tier1_dispatch.pop((area, unit_id, risk_name), None)
-                    commands_executed = self._restore_after_tier1(area, unit_id, risk_name)
+                    commands_executed, results = self._collecting(self._restore_after_tier1, area, unit_id, risk_name)
                     plan_info = {
                         "tier": 1,
                         "mode": "safety_restored",
@@ -340,6 +402,7 @@ class TwoTierPlanner:
                         "unit_id": unit_id,
                         "cleared_hazard": risk_name,
                         "commands_sent": commands_executed,
+                        "command_results": results,
                         "timestamp": now,
                     }
                     self._publish_plan(area, unit_id, plan_info)
@@ -442,7 +505,7 @@ class TwoTierPlanner:
         cmds_executed: list[dict] = []
         for item in sequenced_cmds:
             t_area, t_unit, dev, cmd = item["area"], item["unit_id"], item["device"], item["command"]
-            self._send_cmd(t_area, t_unit, dev, cmd, timeout=0.1)
+            self._send_cmd(t_area, t_unit, dev, cmd, timeout=0.1, safety=True)
             self.unit_actuators[t_area][t_unit].setdefault(dev, {}).update(cmd)
             cmds_executed.append(item)
 
@@ -453,7 +516,7 @@ class TwoTierPlanner:
         cmds = []
 
         def dispatch(t_area, t_unit, dev, cmd):
-            self._send_cmd(t_area, t_unit, dev, cmd, timeout=0.1)
+            self._send_cmd(t_area, t_unit, dev, cmd, timeout=0.1, safety=True)
             if "clear" in cmd:
                 self.unit_actuators[t_area][t_unit][dev] = {"message": "", "level": "info"}
             else:
@@ -551,6 +614,7 @@ class TwoTierPlanner:
         # Update park display to reflect remaining hazards or normal state
         dispatch("park", "park", "park_display", self._compute_park_display_state())
 
+        self._release_overridden_holds()
         return cmds
 
     # ------------------------------------------------------------------ Tier 2: Utility-Based Planning
@@ -692,19 +756,19 @@ class TwoTierPlanner:
                 if isinstance(eff_res, dict) and eff_res.get("mode") == "no_effect":
                     self.faulty_actuators[unit_id]["water_valve"] = max(now, time.time()) + 180.0
                     self.faulty_effective_state[unit_id]["water_valve"] = {"position": "open"}
-                    ack_alarm = self._send_cmd(area, unit_id, "alarm", {"siren": "on"}, timeout=0.1)
+                    ack_alarm = self._send_cmd(area, unit_id, "alarm", {"siren": "on"}, timeout=0.1, safety=True)
                     self._send_cmd(
                         area, unit_id, "resident_display",
                         {"message": "CRITICAL WATER VALVE FAULT - MANUAL SHUTOFF", "level": "danger"},
-                        timeout=0.1,
+                        timeout=0.1, safety=True,
                     )
                     if ack_alarm is None or "alarm" in self.faulty_actuators.get(unit_id, {}):
                         self.faulty_actuators[unit_id]["alarm"] = max(now, time.time()) + 180.0
-                        self._send_cmd(area, f"{area}-S", "evacuation_siren", {"siren": "on"}, timeout=0.1)
+                        self._send_cmd(area, f"{area}-S", "evacuation_siren", {"siren": "on"}, timeout=0.1, safety=True)
                         self._send_cmd(
                             "park", "park", "park_display",
                             {"message": f"GUASTO VALVOLA ACQUA CRITICO in {unit_id}: Intervento Manuale", "level": "danger"},
-                            timeout=0.1,
+                            timeout=0.1, safety=True,
                         )
                 elif isinstance(eff_res, dict) and eff_res.get("status") == "effect_verified":
                     self.water_isolation_ts.pop((area, unit_id), None)
@@ -840,6 +904,8 @@ class TwoTierPlanner:
 
         now = time.time()
         with self._lock:
+            if not self.autonomy_enabled:
+                return None
             # Pre-emption check: Tier 1 Safety Shield always takes priority over Tier 2
             if self.is_tier1_active(area, unit_id):
                 return None
@@ -867,12 +933,13 @@ class TwoTierPlanner:
             cur_act = copy.deepcopy(self.unit_actuators[area][unit_id])
             weather = {**DEFAULT_WEATHER, **self.unit_sensors.get("park", {}).get("park", {})}
             energy_balance = float(self.unit_sensors.get(area, {}).get(area, {}).get("energy_balance", 0.0))
+            held_map = self._held_devices(unit_id, cur_act)
 
             decision = self.utility_planner.select_best_plan(
                 state=state,
                 current_actuators=cur_act,
                 weather=weather,
-                faulty_actuators=faulty_map,
+                faulty_actuators={**faulty_map, **held_map},
                 energy_balance_w=energy_balance,
             )
             selected = copy.deepcopy(decision["selected"])
@@ -892,9 +959,10 @@ class TwoTierPlanner:
             raw_seq = [
                 {"area": area, "unit_id": unit_id, "device": dev, "command": cmd}
                 for dev, cmd in cmds_to_send.items()
-                if dev not in faulty_map
+                if dev not in faulty_map and dev not in held_map
             ]
             sequenced = self.executor.sequence_commands(raw_seq)
+            outer_buf, self._results_buf = self._results_buf, []
 
             commands_sent = {}
             new_fault_detected = False
@@ -921,13 +989,13 @@ class TwoTierPlanner:
                     state=state,
                     current_actuators=self.unit_actuators[area][unit_id],
                     weather=weather,
-                    faulty_actuators=faulty_map,
+                    faulty_actuators={**faulty_map, **held_map},
                     energy_balance_w=energy_balance,
                 )
                 selected = decision["selected"]
                 fallback_cmds = _actuator_command_diff(self.unit_actuators[area][unit_id], selected["actuators"])
                 for dev, cmd in fallback_cmds.items():
-                    if dev in faulty_map:
+                    if dev in faulty_map or dev in held_map:
                         continue
                     ack = self._send_cmd(area, unit_id, dev, cmd, timeout=0.4)
                     if isinstance(ack, dict) and ack.get("status") == "ok":
@@ -938,6 +1006,7 @@ class TwoTierPlanner:
                 self.prev_snapshots[unit_id]["actuators"] = copy.deepcopy(self.unit_actuators[area][unit_id])
 
             self.last_plan_time[unit_id] = now
+            results, self._results_buf = self._results_buf, outer_buf
 
             plan_record = {
                 "tier": 2,
@@ -953,6 +1022,8 @@ class TwoTierPlanner:
                 "predicted_state": selected["predicted_state"],
                 "commands_sent": commands_sent,
                 "faulty_actuators": sorted(faulty_map.keys()),
+                "held_actuators": sorted(held_map.keys()),
+                "command_results": results,
                 "model_updates": self.transition_model.n_updates,
                 "timestamp": now,
             }
@@ -1109,6 +1180,162 @@ class TwoTierPlanner:
                     if isinstance(ack, dict) and ack.get("status") == "ok":
                         b_act["battery"] = {"mode": target_bat}
 
+    # ------------------------------------------------------------------ V22: autonomy and holds
+
+    def _collecting(self, fn, *args):
+        """Run fn and return (its result, outcomes of the commands it sent); nests into an outer collection."""
+        if self._results_buf is not None:
+            start = len(self._results_buf)
+            ret = fn(*args)
+            return ret, self._results_buf[start:]
+        self._results_buf = []
+        try:
+            ret = fn(*args)
+            return ret, self._results_buf
+        finally:
+            self._results_buf = None
+
+    def _current_faults(self, now: float) -> dict[str, dict[str, dict]]:
+        """unit_id -> device -> fault: active faulty actuators plus faults detected in the last 180 s."""
+        out: dict[str, dict[str, dict]] = defaultdict(dict)
+        for unit_id, devs in self.faulty_actuators.items():
+            for dev, expiry in devs.items():
+                if now < expiry:
+                    info = self.executor.detected_faults.get(unit_id, {}).get(dev, {})
+                    out[unit_id][dev] = {"mode": info.get("mode", "no_effect"), "details": info.get("details", ""),
+                                         "timestamp": info.get("timestamp", now)}
+        for unit_id, devs in self.executor.detected_faults.items():
+            for dev, info in devs.items():
+                if now - float(info.get("timestamp", 0.0)) <= 180.0 and dev not in out[unit_id]:
+                    out[unit_id][dev] = {"mode": info.get("mode", "no_effect"), "details": info.get("details", ""),
+                                         "timestamp": info.get("timestamp", now)}
+        return out
+
+    def _publish_faults_if_changed(self) -> None:
+        """Retained Complex/execution/<area>/<unit>/faults, only when the set of faults (device, mode) changes."""
+        if self.mqtt_client is None:
+            return
+        now = time.time()
+        with self._lock:
+            current = self._current_faults(now)
+            for unit_id in set(current) | set(self._published_faults):
+                faults = current.get(unit_id, {})
+                signature = {d: f["mode"] for d, f in faults.items()}
+                if signature == self._published_faults.get(unit_id, {}):
+                    continue
+                self._published_faults[unit_id] = signature
+                try:
+                    self.mqtt_client.publish(f"Complex/execution/{_area_of(unit_id)}/{unit_id}/faults",
+                                             json.dumps({"faults": faults, "timestamp": now}), qos=1, retain=True)
+                except Exception as exc:
+                    logger.debug(f"Failed to publish faults of {unit_id}: {exc}")
+
+    def _record_risk_paused(self, area: str, unit_id: str, risk_name: str, severity: int,
+                            details: dict | None) -> dict:
+        """Autonomy OFF: keep the knowledge of hazards, act on none; queue restores of cleared ones."""
+        if severity > 0:
+            self.active_hazards[area][unit_id][risk_name] = severity
+            self.active_hazard_details[area][unit_id][risk_name] = details or {}
+        elif risk_name in self.active_hazards[area][unit_id]:
+            del self.active_hazards[area][unit_id][risk_name]
+            self.active_hazard_details[area][unit_id].pop(risk_name, None)
+            self.last_tier1_dispatch.pop((area, unit_id, risk_name), None)
+            self.pending_restores.append((area, unit_id, risk_name))
+        return {"tier": 1, "mode": "paused", "area": area, "unit_id": unit_id, "hazard": risk_name}
+
+    def _held_devices(self, unit_id: str, cur_act: dict) -> dict[str, dict]:
+        prefix = f"{unit_id}."
+        return {
+            did[len(prefix):]: copy.deepcopy(cur_act.get(did[len(prefix):], DEFAULT_ACTUATORS.get(did[len(prefix):], {})))
+            for did in self.holds if did.startswith(prefix)
+        }
+
+    def _release_overridden_holds(self) -> None:
+        """Once every emergency in the complex has cleared, overridden holds are dropped (spec §5.2)."""
+        if any(sev > 0 for a in self.active_hazards.values() for r in a.values() for sev in r.values()):
+            return
+        overridden = [d for d, h in self.holds.items() if h["overridden"]]
+        for d in overridden:
+            del self.holds[d]
+        if overridden:
+            self.publish_autonomy()
+
+    def publish_autonomy(self) -> None:
+        if self.mqtt_client is None:
+            return
+        payload = {
+            "enabled": self.autonomy_enabled,
+            "holds": [{"device_id": d, "since_ts": h["since_ts"], "overridden": h["overridden"]}
+                      for d, h in sorted(self.holds.items())],
+            "timestamp": time.time(),
+        }
+        try:
+            self.mqtt_client.publish("Complex/autonomy", json.dumps(payload), qos=1, retain=True)
+        except Exception as exc:
+            logger.debug(f"Failed to publish autonomy state: {exc}")
+
+    def _publish_control_result(self, payload: dict, topic: str, reason: str | None = None) -> None:
+        if self.mqtt_client is None or not isinstance(payload.get("request_id"), str):
+            return
+        msg = {"request_id": payload["request_id"], "topic": topic,
+               "status": "rejected" if reason else "ok", "timestamp": time.time()}
+        if reason:
+            msg["reason"] = reason
+        try:
+            self.mqtt_client.publish("Complex/control/result", json.dumps(msg), qos=1, retain=False)
+        except Exception as exc:
+            logger.debug(f"Failed to publish control result: {exc}")
+
+    def set_hold(self, device_id: str, hold: bool) -> None:
+        with self._lock:
+            if hold:
+                self.holds.setdefault(device_id, {"since_ts": time.time(), "overridden": False})
+            else:
+                self.holds.pop(device_id, None)
+            self.publish_autonomy()
+
+    def release_all_holds(self) -> None:
+        with self._lock:
+            self.holds.clear()
+            self.publish_autonomy()
+
+    def set_autonomy(self, enabled: bool) -> None:
+        """Pause or resume the manager. On resume: queued restores, then still-active hazards, then Tier 2."""
+        with self._lock:
+            was = self.autonomy_enabled
+            self.autonomy_enabled = enabled
+            if enabled and not was:
+                now = time.time()
+                pending, self.pending_restores = self.pending_restores, []
+                for area, unit_id, risk_name in pending:
+                    cmds, results = self._collecting(self._restore_after_tier1, area, unit_id, risk_name)
+                    self._publish_plan(area, unit_id, {
+                        "tier": 1, "mode": "safety_restored", "area": area, "unit_id": unit_id,
+                        "cleared_hazard": risk_name, "commands_sent": cmds, "command_results": results,
+                        "timestamp": now,
+                    })
+                self.last_tier1_dispatch.clear()
+                for area, units in list(self.active_hazards.items()):
+                    for unit_id, risks in list(units.items()):
+                        for risk_name, sev in list(risks.items()):
+                            if sev <= 0:
+                                continue
+                            details = self.active_hazard_details[area][unit_id].get(risk_name, {})
+                            self.last_tier1_dispatch[(area, unit_id, risk_name)] = now
+                            cmds, results = self._collecting(
+                                self._execute_tier1_mitigation, area, unit_id, risk_name, sev, details)
+                            self._publish_plan(area, unit_id, {
+                                "tier": 1, "mode": "safety_shield", "area": area, "unit_id": unit_id,
+                                "hazard": risk_name, "severity": sev, "details": details,
+                                "commands_sent": cmds, "command_results": results, "timestamp": now,
+                            })
+                self.last_plan_time.clear()
+                self.park_last_plan_ts = 0.0
+                self.building_last_plan_ts.clear()
+            self.publish_autonomy()
+        if enabled and not was:
+            self.run_periodic_cycle()
+
     def run_periodic_cycle(self) -> list[dict]:
         """Run periodic InfluxDB model retraining and Tier 2 planning across all known units."""
         now = time.time()
@@ -1122,6 +1349,9 @@ class TwoTierPlanner:
                 clock_speed=self.clock_speed,
             )
 
+        if not self.autonomy_enabled:
+            self._publish_faults_if_changed()
+            return []
         plans = []
         with self._lock:
             areas_units = [
@@ -1139,11 +1369,35 @@ class TwoTierPlanner:
                     plans.append(res)
 
         self.plan_park_and_microgrid()
+        self._publish_faults_if_changed()
         return plans
 
     # ------------------------------------------------------------------ MQTT routing
 
     def on_mqtt_message(self, topic: str, payload: dict) -> None:
+        if topic == "Complex/control/autonomy":
+            enabled = payload.get("enabled")
+            if isinstance(enabled, bool):
+                self.set_autonomy(enabled)
+                self._publish_control_result(payload, topic)
+            else:
+                self._publish_control_result(payload, topic, "enabled deve essere true/false")
+            return
+        if topic == "Complex/control/hold":
+            if payload.get("release_all") is True:
+                self.release_all_holds()
+                self._publish_control_result(payload, topic)
+                return
+            did, hold = payload.get("device_id"), payload.get("hold")
+            if not (isinstance(did, str) and _DEVICE_ID.match(did) and isinstance(hold, bool)):
+                self._publish_control_result(payload, topic, "atteso device_id 'unità.dispositivo' e hold true/false")
+                return
+            self.set_hold(did, hold)
+            self._publish_control_result(payload, topic)
+            return
+        if topic == "Complex/control/result":
+            return
+
         if topic == "Complex/clock":
             speed = payload.get("speed")
             if isinstance(speed, (int, float)) and speed > 0:
@@ -1236,6 +1490,9 @@ def main():
         c.subscribe("Complex/health/#", qos=1)
         c.subscribe("Complex/clock", qos=1)
         c.subscribe("Complex/model", qos=1)
+        c.subscribe("Complex/control/autonomy", qos=1)
+        c.subscribe("Complex/control/hold", qos=1)
+        planner.publish_autonomy()
 
     def on_message(c, userdata, msg):
         try:

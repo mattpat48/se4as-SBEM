@@ -1,5 +1,6 @@
 // First-person visit (V21): open building, current place, door states. The walker's pose and the
 // animated door openness change every frame, so they live outside React in mutable objects.
+import { isParkPortone, portoneRule } from '../domain/entranceLock';
 import { create } from 'zustand';
 import { blindsCover } from '../domain/actuatorVisual';
 import { buildingDoors, canClose, nextOpenBuilding, type DoorSpec } from '../domain/doors';
@@ -83,6 +84,11 @@ export const useWalkStore = create<WalkState>()((set, get) => ({
     if (!d || !s.active) return;
     if (d.locked) { set({ notice: 'Portone chiuso: si entra dal parco' }); return; }
     const open = isDoorOpen(s.doors, id, d.defaultOpen);
+    if (isParkPortone(id)) {
+      const lock = useLiveStore.getState().states.get(`${d.building}.entrance_lock`)?.state;
+      const rule = portoneRule(lock, s.place.kind === 'outdoor', open);
+      if (!rule.allowed) { set({ notice: rule.notice }); return; }
+    }
     if (open) {
       const b = layout.buildings.find((x) => x.id === d.building)!;
       const p = toPlan(b, walker.x, walker.z);

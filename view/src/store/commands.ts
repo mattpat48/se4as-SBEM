@@ -1,11 +1,15 @@
 // Debug command log: send, wait for the ack (5 s), keep the last 10.
 // (Spec §4 puts ack waiting in mqtt/client.ts; it lives here so it can be tested with fake timers.)
 import { create } from 'zustand';
-import { ACK_TIMEOUT_MS, LOG_MAX, buildCommandMessage, validateCommand } from '../domain/commands';
+import { ACK_TIMEOUT_MS, LOG_MAX, buildCommandMessage, validateCommand, validateHvacCombination } from '../domain/commands';
+import { HOLD_CONTROL_TOPIC, holdMessage } from '../domain/control';
 import type { AckMsg, ActuatorType } from '../domain/messages';
 import { CLOCK_CONTROL_TOPIC, deviceTopic } from '../domain/topics';
+import { useAutonomyStore } from './autonomy';
 import { useConnectionStore } from './connection';
+import { useLiveStore } from './live';
 import { useModelStore } from './model';
+import { useUiStore } from './ui';
 
 export interface CommandEntry {
   cmdId: string; deviceId: string; command: Record<string, unknown>;
@@ -33,10 +37,15 @@ export const useCommandStore = create<CommandState>()((set, get) => {
       const dev = devices.get(deviceId);
       if (!dev || !model) return `dispositivo sconosciuto: ${deviceId}`;
       if (dev.kind !== 'actuator') return `${deviceId} non è un attuatore`;
-      const reason = validateCommand(model.device_types[dev.type] as ActuatorType, cmd);
+      const reason = validateCommand(model.device_types[dev.type] as ActuatorType, cmd)
+        ?? (dev.type === 'hvac' ? validateHvacCombination(useLiveStore.getState().states.get(deviceId)?.state ?? {}, cmd) : null);
       if (reason) return reason;
       const publish = useConnectionStore.getState().publishJson;
       if (!publish) return 'broker non collegato';
+      // V22: a command from the regia keeps the device manual, so the Planner does not undo it.
+      if (useUiStore.getState().autoHold && !useAutonomyStore.getState().holds.has(deviceId)) {
+        useAutonomyStore.getState().send(HOLD_CONTROL_TOPIC, holdMessage(deviceId, true), `blocco ${deviceId}`);
+      }
       const cmdId = newId();
       const now = Date.now();
       publish(deviceTopic('cmd', dev.area, dev.unitId, dev.type), buildCommandMessage(cmd, cmdId, now), 1);

@@ -9,7 +9,7 @@
   "physics_step_s": 1,
   "clock": {
    "speed": 1,
-   "max_speed": 60
+   "max_speed": 600
   }
  },
  "device_types": {
@@ -248,25 +248,51 @@
      "enum": [
       "off",
       "heat",
-      "cool"
+      "cool",
+      "dry",
+      "fan"
      ]
     },
     "setpoint": {
      "min": 16,
      "max": 30
+    },
+    "target_rh": {
+     "min": 40,
+     "max": 65
+    },
+    "filter_level": {
+     "min": 0,
+     "max": 3,
+     "integer": true
+    },
+    "boost": {
+     "bool": true
+    },
+    "boost_duration_s": {
+     "min": 1,
+     "max": 1800,
+     "integer": true
     }
    },
    "default": {
     "mode": "off",
-    "setpoint": 21
+    "setpoint": 21,
+    "target_rh": 55,
+    "filter_level": 0,
+    "boost": false,
+    "boost_duration_s": 300
    },
    "power_w": {
     "by": "mode",
     "map": {
      "off": 0,
      "heat": 100,
-     "cool": 1500
-    }
+     "cool": 1500,
+     "dry": 400,
+     "fan": 60
+    },
+    "filter_per_unit": 15
    },
    "essential": false
   },
@@ -404,6 +430,105 @@
     "const": 5
    },
    "essential": true
+  },
+  "sprinkler": {
+   "kind": "actuator",
+   "commands": {
+    "state": {
+     "enum": [
+      "on",
+      "off"
+     ]
+    }
+   },
+   "default": {
+    "state": "off"
+   },
+   "power_w": {
+    "const": 0
+   },
+   "essential": true
+  },
+  "entrance_lock": {
+   "kind": "actuator",
+   "commands": {
+    "mode": {
+     "enum": [
+      "locked",
+      "unlocked",
+      "hold_open"
+     ]
+    }
+   },
+   "default": {
+    "mode": "locked"
+   },
+   "power_w": {
+    "by": "mode",
+    "map": {
+     "locked": 15,
+     "unlocked": 0,
+     "hold_open": 0
+    }
+   },
+   "essential": true
+  },
+  "water_valve": {
+   "kind": "actuator",
+   "commands": {
+    "position": {
+     "enum": [
+      "open",
+      "closed"
+     ]
+    }
+   },
+   "default": {
+    "position": "open"
+   },
+   "power_w": {
+    "const": 0
+   },
+   "essential": true
+  },
+  "boiler": {
+   "kind": "actuator",
+   "commands": {
+    "mode": {
+     "enum": [
+      "off",
+      "eco",
+      "on"
+     ]
+    }
+   },
+   "default": {
+    "mode": "on"
+   },
+   "power_w": {
+    "by": "mode",
+    "map": {
+     "off": 0,
+     "eco": 40,
+     "on": 80
+    }
+   },
+   "essential": false
+  },
+  "smart_plug": {
+   "kind": "actuator",
+   "commands": {
+    "shed": {
+     "bool": true
+    }
+   },
+   "default": {
+    "shed": false
+   },
+   "power_w": {
+    "const": 0
+   },
+   "essential": false
   },
   "stair_lights": {
    "kind": "actuator",
@@ -576,6 +701,54 @@
    },
    "essential": true
   },
+  "fountain_pump": {
+   "kind": "actuator",
+   "commands": {
+    "state": {
+     "enum": [
+      "on",
+      "off"
+     ]
+    }
+   },
+   "default": {
+    "state": "off"
+   },
+   "power_w": {
+    "by": "state",
+    "map": {
+     "on": 1200,
+     "off": 0
+    }
+   },
+   "essential": false
+  },
+  "park_display": {
+   "kind": "actuator",
+   "commands": {
+    "message": {
+     "string": true
+    },
+    "level": {
+     "enum": [
+      "info",
+      "warning",
+      "danger"
+     ]
+    },
+    "clear": {
+     "bool": true
+    }
+   },
+   "default": {
+    "message": "",
+    "level": "info"
+   },
+   "power_w": {
+    "const": 15
+   },
+   "essential": true
+  },
   "ev_charger": {
    "kind": "actuator",
    "commands": {
@@ -640,7 +813,8 @@
    ],
    "actuators": [
     "elevator",
-    "battery"
+    "battery",
+    "entrance_lock"
    ],
    "attrs": {
     "floors": 4,
@@ -674,7 +848,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -684,7 +860,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "A",
@@ -720,7 +900,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -730,7 +912,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "A",
@@ -766,7 +952,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -776,7 +964,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "A",
@@ -813,7 +1005,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -823,7 +1017,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "A",
@@ -860,7 +1058,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -870,7 +1070,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "A",
@@ -907,7 +1111,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -917,7 +1123,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "A",
@@ -954,7 +1164,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -964,7 +1176,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "A",
@@ -1000,7 +1216,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1010,7 +1228,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "A",
@@ -1068,7 +1290,8 @@
    ],
    "actuators": [
     "elevator",
-    "battery"
+    "battery",
+    "entrance_lock"
    ],
    "attrs": {
     "floors": 4,
@@ -1102,7 +1325,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1112,7 +1337,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "B",
@@ -1148,7 +1377,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1158,7 +1389,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "B",
@@ -1194,7 +1429,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1204,7 +1441,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "B",
@@ -1241,7 +1482,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1251,7 +1494,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "B",
@@ -1288,7 +1535,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1298,7 +1547,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "B",
@@ -1335,7 +1588,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1345,7 +1600,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "B",
@@ -1382,7 +1641,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1392,7 +1653,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "B",
@@ -1428,7 +1693,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1438,7 +1705,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "B",
@@ -1496,7 +1767,8 @@
    ],
    "actuators": [
     "elevator",
-    "battery"
+    "battery",
+    "entrance_lock"
    ],
    "attrs": {
     "floors": 4,
@@ -1530,7 +1802,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1540,7 +1814,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "C",
@@ -1576,7 +1854,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1586,7 +1866,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "C",
@@ -1622,7 +1906,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1632,7 +1918,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "C",
@@ -1669,7 +1959,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1679,7 +1971,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "C",
@@ -1716,7 +2012,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1726,7 +2024,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "C",
@@ -1763,7 +2065,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1773,7 +2077,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "C",
@@ -1810,7 +2118,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1820,7 +2130,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "C",
@@ -1856,7 +2170,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1866,7 +2182,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "C",
@@ -1924,7 +2244,8 @@
    ],
    "actuators": [
     "elevator",
-    "battery"
+    "battery",
+    "entrance_lock"
    ],
    "attrs": {
     "floors": 4,
@@ -1958,7 +2279,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -1968,7 +2291,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "D",
@@ -2004,7 +2331,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -2014,7 +2343,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "D",
@@ -2050,7 +2383,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -2060,7 +2395,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "D",
@@ -2097,7 +2436,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -2107,7 +2448,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "D",
@@ -2144,7 +2489,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -2154,7 +2501,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "D",
@@ -2191,7 +2542,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -2201,7 +2554,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "D",
@@ -2238,7 +2595,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -2248,7 +2607,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "D",
@@ -2284,7 +2647,9 @@
     "co",
     "power",
     "water_flow",
-    "gas_flow"
+    "gas_flow",
+    "pm10",
+    "pm2_5"
    ],
    "actuators": [
     "hvac",
@@ -2294,7 +2659,11 @@
     "lights",
     "gas_valve",
     "alarm",
-    "resident_display"
+    "resident_display",
+    "sprinkler",
+    "water_valve",
+    "boiler",
+    "smart_plug"
    ],
    "attrs": {
     "building": "D",
@@ -2418,10 +2787,13 @@
    "actuators": [
     "irrigation",
     "park_lights",
-    "evacuation_signs"
+    "evacuation_signs",
+    "fountain_pump",
+    "park_display"
    ],
    "attrs": {
-    "area_m2": 3000
+    "area_m2": 3000,
+    "reference_building": "A"
    },
    "adjacent": []
   }

@@ -2,6 +2,8 @@
 import { create } from 'zustand';
 import type { HeatQuantity } from '../domain/heat';
 
+export type RegiaTab = 'scenarios' | 'actuators' | 'clock' | 'timeline';
+
 interface UiState {
   mode: '3d' | '2d';
   showDeviceNames: boolean;
@@ -16,7 +18,13 @@ interface UiState {
   lowPerformance: boolean;
   toggleLowPerformance(): void;
   debugOpen: boolean;
-  debugTab: 'commands' | 'clock';
+  debugTab: RegiaTab;
+  /** V22: commands from the regia also put a manual hold on the device. */
+  autoHold: boolean;
+  setAutoHold(on: boolean): void;
+  /** V22: the timeline shows only the selected unit. */
+  timelineOnlySelected: boolean;
+  setTimelineOnlySelected(on: boolean): void;
   setMode(mode: '3d' | '2d'): void;
   setBuilding(id: string | null): void;
   setFloor(floor: number | null): void;
@@ -27,7 +35,7 @@ interface UiState {
   toggleHeat(): void;
   toggleDataMode(): void;
   toggleDebug(): void;
-  setDebugTab(tab: 'commands' | 'clock'): void;
+  setDebugTab(tab: RegiaTab): void;
 }
 
 export const useUiStore = create<UiState>()((set) => ({
@@ -48,7 +56,11 @@ export const useUiStore = create<UiState>()((set) => ({
     return { lowPerformance };
   }),
   debugOpen: false,
-  debugTab: 'commands',
+  debugTab: 'actuators',
+  autoHold: true,
+  setAutoHold: (autoHold) => set({ autoHold }),
+  timelineOnlySelected: false,
+  setTimelineOnlySelected: (timelineOnlySelected) => set({ timelineOnlySelected }),
   setMode: (mode) => set({ mode }),
   setBuilding: (building) => set({ building }),
   setFloor: (floor) => set({ floor }),

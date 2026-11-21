@@ -185,8 +185,22 @@ class ScenarioManager:
         e.forced = "all_home" if "all_home" in forced else ("all_away" if forced else None)
         return e
 
+    @staticmethod
+    def catalog() -> list[dict]:
+        """Scenario catalogue for the view: target kind, defaults (None = optional), required params."""
+        out = []
+        for name, spec in SCENARIOS.items():
+            params = {k: (None if v is REQUIRED else copy.deepcopy(v)) for k, v in spec["params"].items()}
+            entry = {"scenario": name, "target_kind": spec["target"], "params": params,
+                     "required": [k for k, v in spec["params"].items() if v is REQUIRED]}
+            enums = {k: sorted(vals) for (sc, k), vals in _ENUMS.items() if sc == name}
+            if enums:
+                entry["enums"] = enums
+            out.append(entry)
+        return out
+
     def to_message(self) -> dict:
-        return {"active": [{"scenario_id": sc.scenario_id, "scenario": sc.scenario, "target": sc.target,
+        return {"catalog": self.catalog(), "active": [{"scenario_id": sc.scenario_id, "scenario": sc.scenario, "target": sc.target,
                             "params": copy.deepcopy(sc.params), "started_at": sc.started_at,
                             "sim_started_at": sc.sim_started_at.isoformat(timespec="seconds")}
                            for sc in self.active]}

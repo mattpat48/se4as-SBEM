@@ -111,6 +111,7 @@ export function buildWalkWorld(layout: ComplexLayout, openBuildingId: string | n
     ...layout.chargers.map((c) => pole(c.position, 0.3)),
     ...layout.parkFixtures.lamps.map((p) => pole(p, 0.12)),
     pole(layout.parkFixtures.station, 0.1),
+    pole(layout.parkFixtures.display, 0.35),     // V22: park display totem
   ];
   const garden = gardenPlan(layout);
   const { center, width, depth } = garden.core;

@@ -65,3 +65,21 @@ test('a new model ends the visit', () => {
   dispatch('Complex/model', JSON.stringify({ ...fixtureModel, complex: { ...fixtureModel.complex, name: 'Altro' } }), 0);
   expect(walk().active).toBe(false);
 });
+
+test('V22: the entrance lock governs the park portone from outside', () => {
+  const lock = (mode: string) => dispatch('Complex/state/A/A/entrance_lock',
+    JSON.stringify({ device_id: 'A.entrance_lock', state: { mode }, power_w: 0, timestamp: 1 }), 0);
+  walk().start(layout(), 'B-0-1');
+  walk().setPlace({ kind: 'outdoor' });
+  lock('locked');
+  walk().toggleDoor(layout(), 'A:park');
+  expect(isDoorOpen(walk().doors, 'A:park', false)).toBe(false);
+  expect(walk().notice).toMatch(/serratura/);
+  lock('unlocked');
+  walk().toggleDoor(layout(), 'A:park');
+  expect(isDoorOpen(walk().doors, 'A:park', false)).toBe(true);
+  lock('hold_open');
+  walk().toggleDoor(layout(), 'A:park');
+  expect(isDoorOpen(walk().doors, 'A:park', false)).toBe(true);
+  expect(walk().notice).toMatch(/tenuto aperto/);
+});

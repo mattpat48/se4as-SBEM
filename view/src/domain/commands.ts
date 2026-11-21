@@ -66,3 +66,12 @@ export function jumpMessage(target: string): { jump_to: string } {
   if (HH_MM.test(target) || parseSimTime(target) !== null) return { jump_to: target };
   throw new Error(`orario non valido: ${target}`);
 }
+
+/** Cross-field rules of the HVAC (simulator/devices.py): checked on the state the command would produce. */
+export function validateHvacCombination(state: Record<string, unknown>, cmd: Record<string, unknown>): string | null {
+  const next = { ...state, ...cmd };
+  if (next.mode !== 'off') return null;
+  if ('boost' in cmd && cmd.boost === true) return 'boost non ammesso con mode off';
+  if ('filter_level' in cmd && typeof cmd.filter_level === 'number' && cmd.filter_level > 0) return 'filter_level non ammesso con mode off';
+  return null;
+}

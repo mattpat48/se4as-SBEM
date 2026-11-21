@@ -3,6 +3,8 @@ import { dispatch } from '../mqtt/dispatch';
 import { resetStores } from '../test/reset';
 import { sendClock, useCommandStore } from './commands';
 import { useConnectionStore, type PublishJson } from './connection';
+import { useAutonomyStore } from './autonomy';
+import { useUiStore } from './ui';
 import type { Mock } from 'vitest';
 
 let publish: Mock<PublishJson>;
@@ -17,6 +19,7 @@ beforeEach(() => {
   useCommandStore.setState({ log: [] });
   publish = vi.fn<PublishJson>();
   useConnectionStore.setState({ publishJson: publish, broker: 'online' });
+  useUiStore.setState({ autoHold: false });          // these tests are about the command itself
   dispatch('Complex/model', JSON.stringify(fixtureModel), 0);
 });
 afterEach(() => vi.useRealTimers());
@@ -76,4 +79,33 @@ test('clock control goes to Complex/control/clock with QoS 1', () => {
   expect(publish).toHaveBeenCalledWith('Complex/control/clock', { speed: 60 }, 1);
   useConnectionStore.setState({ publishJson: null });
   expect(sendClock({ jump_to: '22:00' })).toBe('broker non collegato');
+});
+
+// ---------------------------------------------------------------- V22: hvac combinations and auto-hold
+const hvacState = (st: Record<string, unknown>) => dispatch('Complex/state/A/A-2-1/hvac',
+  JSON.stringify({ device_id: 'A-2-1.hvac', state: st, power_w: 0, timestamp: 1 }), 0);
+
+test('hvac combinations rejected before sending, on the resulting state', () => {
+  hvacState({ mode: 'off', setpoint: 21 });
+  expect(send('A-2-1.hvac', { boost: true })).toBe('boost non ammesso con mode off');
+  hvacState({ mode: 'cool', setpoint: 21 });
+  expect(send('A-2-1.hvac', { mode: 'off', filter_level: 2 })).toBe('filter_level non ammesso con mode off');
+  expect(publish).not.toHaveBeenCalled();
+  expect(send('A-2-1.hvac', { mode: 'dry', target_rh: 50 })).toBeNull();
+});
+
+test('auto-hold: the hold goes out before the command, once per device', () => {
+  useUiStore.setState({ autoHold: true });
+  expect(send('A-2-1.window', { position: 'open' })).toBeNull();
+  expect(publish.mock.calls.map((c) => c[0])).toEqual(['Complex/control/hold', 'Complex/cmd/A/A-2-1/window']);
+  expect(publish.mock.calls[0][1]).toMatchObject({ device_id: 'A-2-1.window', hold: true });
+  useAutonomyStore.setState({ holds: new Map([['A-2-1.window', { overridden: false, sinceTs: 1 }]]) });
+  send('A-2-1.window', { position: 'closed' });
+  expect(publish.mock.calls.map((c) => c[0]).slice(2)).toEqual(['Complex/cmd/A/A-2-1/window']);
+});
+
+test('an invalid command sets no hold', () => {
+  useUiStore.setState({ autoHold: true });
+  expect(send('A-2-1.window', { position: 'ajar' })).toMatch(/non ammesso/);
+  expect(publish).not.toHaveBeenCalled();
 });

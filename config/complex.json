@@ -7,7 +7,7 @@
     "sampling_period_s": 10,
     "actuator_state_period_s": 60,
     "physics_step_s": 1,
-    "clock": {"speed": 1, "max_speed": 60}
+    "clock": {"speed": 1, "max_speed": 600}
   },
 
   "device_types": {

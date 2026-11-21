@@ -7,8 +7,12 @@ const T = fixtureModel.device_types as any;
 
 test('form fields from the catalogue', () => {
   expect(commandFields(T.hvac)).toEqual([
-    { key: 'mode', type: 'enum', options: ['off', 'heat', 'cool'] },
-    { key: 'setpoint', type: 'number', min: 16, max: 30, integer: false }]);
+    { key: 'mode', type: 'enum', options: ['off', 'heat', 'cool', 'dry', 'fan'] },
+    { key: 'setpoint', type: 'number', min: 16, max: 30, integer: false },
+    { key: 'target_rh', type: 'number', min: 40, max: 65, integer: false },
+    { key: 'filter_level', type: 'number', min: 0, max: 3, integer: true },
+    { key: 'boost', type: 'bool' },
+    { key: 'boost_duration_s', type: 'number', min: 1, max: 1800, integer: true }]);
   expect(commandFields(T.resident_display)).toEqual([
     { key: 'message', type: 'string' },
     { key: 'level', type: 'enum', options: ['info', 'warning', 'danger'] },

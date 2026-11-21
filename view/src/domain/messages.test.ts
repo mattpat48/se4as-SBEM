@@ -23,7 +23,7 @@ test('ack', () => {
 test('clock and scenarios', () => {
   expect(parseClock({ sim_time: '2026-09-30T21:15:00', speed: 60, timestamp: 1 })?.speed).toBe(60);
   expect(parseClock({ sim_time: 5, speed: 60, timestamp: 1 })).toBeNull();
-  expect(parseScenarios({ active: [] })).toEqual({ active: [] });
+  expect(parseScenarios({ active: [] })).toEqual({ active: [], catalog: [] });
   expect(parseScenarios({ active: [{ scenario_id: 'sc-0007', scenario: 'fire', target: 'A-2-1', params: {},
     started_at: 1790440000.0, sim_started_at: '2026-09-30T21:15:00' }] })?.active[0].scenario).toBe('fire');
   expect(parseScenarios({ active: 'x' })).toBeNull();
@@ -44,4 +44,45 @@ test('parseStatus accepts plain text', () => {
   expect(parseStatus(new TextEncoder().encode('offline'))).toBe('offline');
   expect(parseStatus('"online"')).toBeNull();
   expect(parseStatus('boh')).toBeNull();
+});
+
+// ---------------------------------------------------------------- V22 regia contract
+import {
+  parseAutonomy, parseControlResult, parseExecution, parseFaults, parsePlan, parseRisk,
+} from './messages';
+
+test('scenarios carry the catalogue (empty when absent)', () => {
+  const entry = { scenario: 'sensor_fault', target_kind: 'sensor', params: { mode: null, drift_rate: null }, required: ['mode'],
+    enums: { mode: ['drift', 'offline', 'stuck'] } };
+  expect(parseScenarios({ active: [], catalog: [entry] })?.catalog).toEqual([entry]);
+  expect(parseScenarios({ active: [] })?.catalog).toEqual([]);
+  expect(parseScenarios({ active: [], catalog: [{ scenario: 'x', target_kind: 'moon', params: {}, required: [] }] })).toBeNull();
+});
+
+test('autonomy state', () => {
+  const m = { enabled: false, holds: [{ device_id: 'A-1-2.window', since_ts: 5, overridden: true }], timestamp: 9 };
+  expect(parseAutonomy(m)).toEqual(m);
+  expect(parseAutonomy({ enabled: 'no', holds: [], timestamp: 1 })).toBeNull();
+  expect(parseAutonomy({ enabled: true, holds: [{ device_id: 3 }], timestamp: 1 })).toBeNull();
+});
+
+test('risk, plan, execution, faults and control results', () => {
+  expect(parseRisk({ area: 'A', unit_id: 'A-2-1', risk: 'fire', severity: 100, details: {}, timestamp: 1 }))
+    .toEqual({ area: 'A', unit_id: 'A-2-1', risk: 'fire', severity: 100, timestamp: 1 });
+  expect(parseRisk({ area: 'A', unit_id: 'A-2-1', risk: 'fire', timestamp: 1 })).toBeNull();
+  expect(parsePlan({ tier: 1, mode: 'safety_shield', unit_id: 'A-2-1', hazard: 'fire', commands_sent: [{}, {}], timestamp: 2 }))
+    .toEqual({ tier: 1, mode: 'safety_shield', unit_id: 'A-2-1', hazard: 'fire', commands: 2, timestamp: 2 });
+  expect(parsePlan({ tier: 2, mode: 'utility_optimization', unit_id: 'A-1-2', selected_plan: 'active_cooling',
+    commands_sent: { hvac: {} }, timestamp: 2 })?.commands).toBe(1);
+  expect(parsePlan({ tier: 3, mode: 'x', unit_id: 'u', timestamp: 1 })).toBeNull();
+  const exec = { plan_id: 'p', tier: 1, unit_id: 'A-2-1', status: 'partial', timestamp: 3,
+    commands_sent: [{ unit_id: 'A-2-1', device: 'sprinkler', command: { state: 'on' }, result: 'no_ack' }] };
+  expect(parseExecution(exec)).toEqual(exec);
+  expect(parseExecution({ ...exec, commands_sent: [{ device: 'x' }] })).toBeNull();
+  expect(parseFaults({ faults: { hvac: { mode: 'no_ack', details: 'x', timestamp: 1 } }, timestamp: 2 }))
+    .toEqual({ faults: { hvac: { mode: 'no_ack', details: 'x', timestamp: 1 } }, timestamp: 2 });
+  expect(parseFaults({ faults: { hvac: { details: 'x' } }, timestamp: 2 })).toBeNull();
+  expect(parseControlResult({ request_id: 'r', topic: 'Complex/control/hold', status: 'rejected', reason: 'no', timestamp: 1 }))
+    .toEqual({ request_id: 'r', topic: 'Complex/control/hold', status: 'rejected', reason: 'no', timestamp: 1 });
+  expect(parseControlResult({ request_id: 'r', status: 'ok' })).toBeNull();
 });

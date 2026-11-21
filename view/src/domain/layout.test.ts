@@ -84,8 +84,8 @@ test('every apartment device sits in its room', () => {
   }
 });
 
-test('20 apartment placements; distributed devices', () => {
-  expect(Object.keys(APARTMENT_PLACEMENTS).length).toBe(20);
+test('26 apartment placements; distributed devices', () => {
+  expect(Object.keys(APARTMENT_PLACEMENTS).length).toBe(26);   // V22: pm2_5, pm10, sprinkler, water_valve, boiler, smart_plug
   expect(L.devices.get('A-2-1.window')?.distributed).toBe('windows');
   expect(L.devices.get('A-2-1.lights')?.distributed).toBe('rooms');
   expect(L.devices.get('A-S.stair_lights')?.distributed).toBe('landings');
@@ -109,7 +109,7 @@ test('stairwell, building and park devices', () => {
 });
 
 test('all devices are placed', () => {
-  expect(L.devices.size).toBe(697);
+  expect(L.devices.size).toBe(895);   // 478 sensors + 417 actuators (V22)
   for (const d of L.devices.values()) expect(d.position, d.deviceId).not.toBeNull();
 });
 
@@ -150,4 +150,15 @@ test('both apartments of every building have their balconies facing the central 
       expect(facingPark, `${b.id} interno ${mirrored ? 2 : 1}`).toBeGreaterThan(0);
     }
   }
+});
+
+test('V22 devices sit where the spec puts them', () => {
+  const sprinkler = L.devices.get('A-2-1.sprinkler')!.position!;
+  const floorTop = 0.6 + 2 * 3.2 + 3.2;
+  expect(sprinkler.y).toBeGreaterThan(floorTop - 0.5);                    // on the ceiling
+  expect(L.devices.get('A-2-1.water_valve')!.position!.y).toBeLessThan(0.6 + 2 * 3.2 + 1);
+  expect(L.devices.get('A.entrance_lock')!.position!.y).toBeLessThan(0.6 + 2);
+  const d = L.parkFixtures.display;
+  expect(Math.hypot(d.x - L.park.center.x, d.z - L.park.center.z)).toBeGreaterThan(5);   // clear of the fountain basin
+  expect(L.devices.get('park.park_display')!.position).toMatchObject({ x: d.x, z: d.z });
 });
