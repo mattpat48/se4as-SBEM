@@ -91,10 +91,18 @@
             "type": "influxdb",
             "uid": "P1809F7CD0C757291"
           },
-          "query": "from(bucket: \"iot_bucket\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"readings\" and r.type == \"comfort_index\" and r._field == \"value\") |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false) |> yield(name: \"mean\")",
+          "query": "from(bucket: \"iot_bucket\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"analysis\" and r.type == \"comfort_index\" and r._field == \"value\") |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false) |> yield(name: \"mean\")",
           "refId": "A"
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "${__field.labels.unit_id}",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      }
     },
     {
       "datasource": {
@@ -116,10 +124,18 @@
             "type": "influxdb",
             "uid": "P1809F7CD0C757291"
           },
-          "query": "from(bucket: \"iot_bucket\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"readings\" and r.type == \"fire_risk\" and r._field == \"value\") |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false) |> yield(name: \"mean\")",
+          "query": "from(bucket: \"iot_bucket\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"analysis\" and r.type == \"fire_risk\" and r._field == \"value\") |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false) |> yield(name: \"max\")",
           "refId": "A"
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "${__field.labels.unit_id}",
+          "min": 0,
+          "max": 100
+        },
+        "overrides": []
+      }
     },
     {
       "datasource": {
@@ -133,7 +149,7 @@
         "y": 9
       },
       "id": 5,
-      "title": "Fire Alarms (Raw Sensor)",
+      "title": "Smoke % (Raw Sensor)",
       "type": "timeseries",
       "targets": [
         {
@@ -141,10 +157,17 @@
             "type": "influxdb",
             "uid": "P1809F7CD0C757291"
           },
-          "query": "from(bucket: \"iot_bucket\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"readings\" and r.type == \"fire_alarm\" and r._field == \"value\") |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false) |> yield(name: \"max\")",
+          "query": "from(bucket: \"iot_bucket\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"readings\" and r.type == \"smoke\" and r._field == \"value\") |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false) |> yield(name: \"max\")",
           "refId": "A"
         }
-      ]
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "${__field.labels.unit_id}",
+          "min": 0
+        },
+        "overrides": []
+      }
     }
   ],
   "refresh": "5s",

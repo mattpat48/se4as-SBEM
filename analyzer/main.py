@@ -5,7 +5,8 @@ import logging
 import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion
 from datetime import datetime
-from influxdb_client import InfluxDBClient, Point, WritePrecision
+from influxdb_client import InfluxDBClient, Point
+from influxdb_client.client.write_api import SYNCHRONOUS
 from engine import AnalyzerEngine
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(name)s: %(message)s')
@@ -68,13 +69,22 @@ def main():
             logger.error(f"Connection failed: {e}. Retrying in 5s...")
             time.sleep(5)
 
+    write_api = InfluxDBClient(url=influx_url, token=influx_token, org=influx_org).write_api(write_options=SYNCHRONOUS)
+
     client.loop_start()
 
     try:
         while True:
             time.sleep(5)
             # Run periodic analysis (Comfort, Risks, Aggregation)
-            engine.run_periodic_analysis(client)
+            rows = engine.run_periodic_analysis(client)
+            points = [Point("analysis").tag("area", r["area"]).tag("unit_id", r["unit_id"])
+                      .tag("type", r["type"]).field("value", r["value"]) for r in rows]
+            if points:
+                try:
+                    write_api.write(bucket=influx_bucket, record=points)
+                except Exception as e:  # history is best effort, the loop must go on
+                    logger.error(f"Failed to write analysis history: {e}")
     except KeyboardInterrupt:
         logger.info("Shutting down analyzer...")
     finally:

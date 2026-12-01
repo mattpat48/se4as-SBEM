@@ -58,6 +58,7 @@ class AnalyzerEngine:
 
     def run_periodic_analysis(self, client):
         current_time = time.time()
+        history = []  # rows for the Knowledge base
         
         # Process each unit independently
         for area, units in list(self.current_state.items()):
@@ -89,9 +90,14 @@ class AnalyzerEngine:
                             "timestamp": current_time
                         }
                         client.publish(f"Complex/analysis/{area}/{unit_id}/comfort", json.dumps(payload), retain=True)
+                        history.append({"area": area, "unit_id": unit_id, "type": "comfort_index",
+                                        "value": float(comfort_score)})
 
                 # 2. Evaluate Risks
                 risks = evaluate_risks(sensors, self.model)
+                if area != "park" and ("smoke" in sensors or "temperature" in sensors):
+                    fire = next((r["severity"] for r in risks if r["name"] == "fire"), 0)
+                    history.append({"area": area, "unit_id": unit_id, "type": "fire_risk", "value": float(fire)})
                 current_risk_names = set()
                 for risk in risks:
                     r_name = risk["name"]
@@ -147,3 +153,5 @@ class AnalyzerEngine:
                     "timestamp": current_time
                 }
                 client.publish(f"Complex/analysis/{area}/aggregate/risks", json.dumps(payload), retain=True)
+
+        return history
