@@ -64,6 +64,8 @@ class DerivedCalculator:
         complex_power += park_power
         complex_eb = complex_pv - complex_power
         
+        self._publish_derived("park", "park", "power_total", "W", park_power)
+        self._publish_derived("complex", "complex", "pv_total", "W", complex_pv)
         self._publish_derived("complex", "complex", "power_total", "W", complex_power)
         self._publish_derived("complex", "complex", "energy_balance", "W", complex_eb)
         self._publish_derived("complex", "complex", "occupancy_total", "persone", complex_occ)

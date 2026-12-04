@@ -1,10 +1,14 @@
 apiVersion: 1
+deleteContactPoints:
+  - orgId: 1
+    uid: iot-default-email
+
 contactPoints:
   - orgId: 1
-    name: IoT Alert Notifications
+    name: SE4AS Alert Notifications
     receivers:
-      - uid: iot-default-email
+      - uid: se4as-default-email
         type: email
         settings:
-          addresses: admin@smartcity.local
+          addresses: admin@residenzaparco.local
           singleEmail: true

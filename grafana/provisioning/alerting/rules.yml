@@ -1,32 +1,45 @@
 apiVersion: 1
+deleteRules:
+  - orgId: 1
+    uid: iot-temperature-alert
+  - orgId: 1
+    uid: iot-humidity-alert
+  - orgId: 1
+    uid: iot-co2-alert
+  - orgId: 1
+    uid: iot-traffic-alert
+  - orgId: 1
+    uid: iot-noise-alert
+
 groups:
   - orgId: 1
-    name: IoT Sensor Alerts
-    folder: IoT Alerts
-    interval: 1m
+    name: SE4AS Safety & Environmental Alerts
+    folder: SE4AS Alerts
+    interval: 30s
     rules:
-      # ─── Temperature Alert ───
-      - uid: iot-temperature-alert
-        title: "🌡️ High Temperature"
+      # ─── Fire Risk Alert ───
+      - uid: se4as-fire-alert
+        title: "Fire Risk Detected"
         condition: C
         data:
           - refId: A
             relativeTimeRange:
-              from: 300
+              from: 180
               to: 0
             datasourceUid: P1809F7CD0C757291
             model:
               refId: A
               query: |
                 from(bucket: "iot_bucket")
-                  |> range(start: -5m)
-                  |> filter(fn: (r) => r._measurement == "sensors" and r._field == "value" and r.type == "temperature")
+                  |> range(start: -3m)
+                  |> filter(fn: (r) => r._measurement == "analysis" and r._field == "value" and r.type == "fire_risk")
+                  |> last()
                   |> group()
-                  |> mean()
+                  |> max()
                   |> keep(columns: ["_value"])
           - refId: B
             relativeTimeRange:
-              from: 300
+              from: 180
               to: 0
             datasourceUid: __expr__
             model:
@@ -36,7 +49,7 @@ groups:
               refId: B
           - refId: C
             relativeTimeRange:
-              from: 300
+              from: 180
               to: 0
             datasourceUid: __expr__
             model:
@@ -46,127 +59,242 @@ groups:
                 - evaluator:
                     type: gt
                     params:
-                      - 30
+                      - 0
               refId: C
-        noDataState: NoData
+        noDataState: OK
         execErrState: Error
-        for: 2m
-        labels:
-          severity: warning
-          sensor_type: temperature
-        annotations:
-          summary: "Temperature exceeds 30°C threshold"
-          description: "Average temperature has exceeded the 30°C safety threshold for more than 2 minutes"
-
-      # ─── Humidity Alert ───
-      - uid: iot-humidity-alert
-        title: "💧 High Humidity"
-        condition: C
-        data:
-          - refId: A
-            relativeTimeRange:
-              from: 300
-              to: 0
-            datasourceUid: P1809F7CD0C757291
-            model:
-              refId: A
-              query: |
-                from(bucket: "iot_bucket")
-                  |> range(start: -5m)
-                  |> filter(fn: (r) => r._measurement == "sensors" and r._field == "value" and r.type == "humidity")
-                  |> group()
-                  |> mean()
-                  |> keep(columns: ["_value"])
-          - refId: B
-            relativeTimeRange:
-              from: 300
-              to: 0
-            datasourceUid: __expr__
-            model:
-              type: reduce
-              expression: A
-              reducer: last
-              refId: B
-          - refId: C
-            relativeTimeRange:
-              from: 300
-              to: 0
-            datasourceUid: __expr__
-            model:
-              type: threshold
-              expression: B
-              conditions:
-                - evaluator:
-                    type: gt
-                    params:
-                      - 80
-              refId: C
-        noDataState: NoData
-        execErrState: Error
-        for: 2m
-        labels:
-          severity: warning
-          sensor_type: humidity
-        annotations:
-          summary: "Humidity exceeds 80% threshold"
-          description: "Average humidity has exceeded the 80% comfort threshold for more than 2 minutes"
-
-      # ─── CO₂ Alert ───
-      - uid: iot-co2-alert
-        title: "🌫️ High CO₂"
-        condition: C
-        data:
-          - refId: A
-            relativeTimeRange:
-              from: 300
-              to: 0
-            datasourceUid: P1809F7CD0C757291
-            model:
-              refId: A
-              query: |
-                from(bucket: "iot_bucket")
-                  |> range(start: -5m)
-                  |> filter(fn: (r) => r._measurement == "sensors" and r._field == "value" and r.type == "co2")
-                  |> group()
-                  |> mean()
-                  |> keep(columns: ["_value"])
-          - refId: B
-            relativeTimeRange:
-              from: 300
-              to: 0
-            datasourceUid: __expr__
-            model:
-              type: reduce
-              expression: A
-              reducer: last
-              refId: B
-          - refId: C
-            relativeTimeRange:
-              from: 300
-              to: 0
-            datasourceUid: __expr__
-            model:
-              type: threshold
-              expression: B
-              conditions:
-                - evaluator:
-                    type: gt
-                    params:
-                      - 1000
-              refId: C
-        noDataState: NoData
-        execErrState: Error
-        for: 2m
+        for: 0s
         labels:
           severity: critical
+          tier: "1"
+          hazard: fire
+        annotations:
+          summary: "Fire risk active in Residenza Parco"
+          description: "Analyzer detected fire_risk > 0 (high smoke or temperature). Tier 1 Safety Shield engaged."
+
+      # ─── Gas / CO Leak Alert ───
+      - uid: se4as-gas-co-alert
+        title: "Gas or CO Leak Detected"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 180
+              to: 0
+            datasourceUid: P1809F7CD0C757291
+            model:
+              refId: A
+              query: |
+                from(bucket: "iot_bucket")
+                  |> range(start: -3m)
+                  |> filter(fn: (r) => r._measurement == "analysis" and r._field == "value" and r.type == "gas_co_risk")
+                  |> last()
+                  |> group()
+                  |> max()
+                  |> keep(columns: ["_value"])
+          - refId: B
+            relativeTimeRange:
+              from: 180
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 180
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: critical
+          tier: "1"
+          hazard: gas_co_leak
+        annotations:
+          summary: "Gas or CO leak active in Residenza Parco"
+          description: "Analyzer detected gas_co_risk > 0. Tier 1 gas isolation and ventilation purge engaged."
+
+      # ─── Water Leak Alert ───
+      - uid: se4as-water-leak-alert
+        title: "Water Leak Detected"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 180
+              to: 0
+            datasourceUid: P1809F7CD0C757291
+            model:
+              refId: A
+              query: |
+                from(bucket: "iot_bucket")
+                  |> range(start: -3m)
+                  |> filter(fn: (r) => r._measurement == "analysis" and r._field == "value" and r.type == "water_leak_risk")
+                  |> last()
+                  |> group()
+                  |> max()
+                  |> keep(columns: ["_value"])
+          - refId: B
+            relativeTimeRange:
+              from: 180
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 180
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: warning
+          tier: "1"
+          hazard: water_leak
+        annotations:
+          summary: "Anomalous water leak detected"
+          description: "Analyzer detected water_leak_risk > 0. Tier 1 water valve isolation engaged."
+
+      # ─── Seismic / Earthquake Alert ───
+      - uid: se4as-seismic-alert
+        title: "Earthquake / Seismic Activity"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 180
+              to: 0
+            datasourceUid: P1809F7CD0C757291
+            model:
+              refId: A
+              query: |
+                from(bucket: "iot_bucket")
+                  |> range(start: -3m)
+                  |> filter(fn: (r) => r._measurement == "readings" and r._field == "value" and r.type == "seismic")
+                  |> last()
+                  |> group()
+                  |> max()
+                  |> keep(columns: ["_value"])
+          - refId: B
+            relativeTimeRange:
+              from: 180
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 180
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 3.49
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severity: critical
+          tier: "1"
+          hazard: earthquake
+        annotations:
+          summary: "Seismic event >= 3.5 Mw detected"
+          description: "Complex-wide earthquake safety protocol triggered."
+
+      # ─── High Indoor CO2 Alert ───
+      - uid: se4as-co2-alert
+        title: "High Indoor CO2 Concentration"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: P1809F7CD0C757291
+            model:
+              refId: A
+              query: |
+                from(bucket: "iot_bucket")
+                  |> range(start: -5m)
+                  |> filter(fn: (r) => r._measurement == "readings" and r._field == "value" and r.type == "co2" and r.quality == "ok")
+                  |> last()
+                  |> group()
+                  |> max()
+                  |> keep(columns: ["_value"])
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: reduce
+              expression: A
+              reducer: last
+              refId: B
+          - refId: C
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 1200
+              refId: C
+        noDataState: OK
+        execErrState: Error
+        for: 2m
+        labels:
+          severity: warning
+          tier: "2"
           sensor_type: co2
         annotations:
-          summary: "CO₂ exceeds 1000 ppm threshold"
-          description: "Average CO₂ concentration has exceeded the 1000 ppm safety threshold for more than 2 minutes"
+          summary: "Peak apartment CO2 exceeds 1200 ppm"
+          description: "At least one apartment has sustained CO2 > 1200 ppm for over 2 minutes."
 
-      # ─── Traffic Speed Alert ───
-      - uid: iot-traffic-alert
-        title: "🚗 High Traffic Speed"
+      # ─── Low Complex Comfort Alert ───
+      - uid: se4as-comfort-alert
+        title: "Low Complex Environmental Comfort"
         condition: C
         data:
           - refId: A
@@ -179,7 +307,8 @@ groups:
               query: |
                 from(bucket: "iot_bucket")
                   |> range(start: -5m)
-                  |> filter(fn: (r) => r._measurement == "sensors" and r._field == "value" and r.type == "traffic_speed")
+                  |> filter(fn: (r) => r._measurement == "analysis" and r._field == "value" and r.type == "comfort_index")
+                  |> last()
                   |> group()
                   |> mean()
                   |> keep(columns: ["_value"])
@@ -203,42 +332,44 @@ groups:
               expression: B
               conditions:
                 - evaluator:
-                    type: gt
+                    type: lt
                     params:
-                      - 80
+                      - 60
               refId: C
-        noDataState: NoData
+        noDataState: OK
         execErrState: Error
         for: 2m
         labels:
           severity: warning
-          sensor_type: traffic_speed
+          tier: "2"
+          metric: comfort_index
         annotations:
-          summary: "Traffic speed exceeds 80 km/h threshold"
-          description: "Average traffic speed has exceeded the 80 km/h safety threshold for more than 2 minutes"
+          summary: "Average complex comfort dropped below 60%"
+          description: "Mean environmental comfort across Residenza Parco has been under 60% for over 2 minutes."
 
-      # ─── Noise Level Alert ───
-      - uid: iot-noise-alert
-        title: "🔊 High Noise Level"
+      # ─── Building Power Overload Alert ───
+      - uid: se4as-overload-alert
+        title: "Building Power Peak Overload (>18 kW)"
         condition: C
         data:
           - refId: A
             relativeTimeRange:
-              from: 300
+              from: 180
               to: 0
             datasourceUid: P1809F7CD0C757291
             model:
               refId: A
               query: |
                 from(bucket: "iot_bucket")
-                  |> range(start: -5m)
-                  |> filter(fn: (r) => r._measurement == "sensors" and r._field == "value" and r.type == "noise_level")
+                  |> range(start: -3m)
+                  |> filter(fn: (r) => r._measurement == "readings" and r._field == "value" and r.type == "power_total" and r.area != "complex" and r.area != "park")
+                  |> last()
                   |> group()
-                  |> mean()
+                  |> max()
                   |> keep(columns: ["_value"])
           - refId: B
             relativeTimeRange:
-              from: 300
+              from: 180
               to: 0
             datasourceUid: __expr__
             model:
@@ -248,7 +379,7 @@ groups:
               refId: B
           - refId: C
             relativeTimeRange:
-              from: 300
+              from: 180
               to: 0
             datasourceUid: __expr__
             model:
@@ -258,14 +389,15 @@ groups:
                 - evaluator:
                     type: gt
                     params:
-                      - 85
+                      - 18000
               refId: C
-        noDataState: NoData
+        noDataState: OK
         execErrState: Error
-        for: 2m
+        for: 1m
         labels:
           severity: warning
-          sensor_type: noise_level
+          tier: "2"
+          metric: power_total
         annotations:
-          summary: "Noise level exceeds 85 dB threshold"
-          description: "Average noise level has exceeded the 85 dB safety threshold for more than 2 minutes"
+          summary: "Building power demand exceeded 18 kW load-shedding threshold"
+          description: "At least one building exceeded 18 kW. Smart plug load shedding, EV throttling, and battery discharge active."

@@ -92,12 +92,33 @@ class AnalyzerEngine:
                         client.publish(f"Complex/analysis/{area}/{unit_id}/comfort", json.dumps(payload), retain=True)
                         history.append({"area": area, "unit_id": unit_id, "type": "comfort_index",
                                         "value": float(comfort_score)})
+                        for comp_key, hist_type in (
+                            ("thermal", "comfort_thermal"),
+                            ("iaq", "comfort_iaq"),
+                            ("acoustic", "comfort_acoustic"),
+                            ("visual", "comfort_visual"),
+                        ):
+                            if comp_key in comfort_details:
+                                history.append({"area": area, "unit_id": unit_id, "type": hist_type,
+                                                "value": float(comfort_details[comp_key])})
 
                 # 2. Evaluate Risks
                 risks = evaluate_risks(sensors, self.model)
-                if area != "park" and ("smoke" in sensors or "temperature" in sensors):
-                    fire = next((r["severity"] for r in risks if r["name"] == "fire"), 0)
-                    history.append({"area": area, "unit_id": unit_id, "type": "fire_risk", "value": float(fire)})
+                real_prev_risks = set(self.active_risks[area][unit_id])
+                if area != "park":
+                    if "smoke" in sensors or "temperature" in sensors:
+                        fire = next((r["severity"] for r in risks if r["name"] == "fire"), 0)
+                        history.append({"area": area, "unit_id": unit_id, "type": "fire_risk", "value": float(fire)})
+                    if "co" in sensors or "gas" in sensors:
+                        gas_co = next((r["severity"] for r in risks if r["name"] == "gas_co_leak"), 0)
+                        history.append({"area": area, "unit_id": unit_id, "type": "gas_co_risk", "value": float(gas_co)})
+                    if "water_flow" in sensors:
+                        water_leak = next((r["severity"] for r in risks if r["name"] == "water_leak"), 0)
+                        history.append({"area": area, "unit_id": unit_id, "type": "water_leak_risk", "value": float(water_leak)})
+                else:
+                    eq_sev = next((r["severity"] for r in risks if r["name"] == "earthquake"), 0)
+                    if eq_sev > 0 or "earthquake" in real_prev_risks:
+                        history.append({"area": area, "unit_id": unit_id, "type": "earthquake_risk", "value": float(eq_sev)})
                 current_risk_names = set()
                 for risk in risks:
                     r_name = risk["name"]
@@ -114,7 +135,7 @@ class AnalyzerEngine:
                     client.publish(f"Complex/analysis/{area}/{unit_id}/risk/{r_name}", json.dumps(payload), retain=True)
                 
                 # Clear previously active risks that have now subsided (and clear stale retained broker risks on first pass)
-                prev_risks = set(self.active_risks[area][unit_id])
+                prev_risks = set(real_prev_risks)
                 if (area, unit_id) not in self.initialized_units:
                     self.initialized_units.add((area, unit_id))
                     prev_risks |= {"fire", "gas_co_leak", "water_leak"} if area != "park" else {"earthquake"}
@@ -139,6 +160,7 @@ class AnalyzerEngine:
                     "timestamp": current_time
                 }
                 client.publish(f"Complex/analysis/{area}/aggregate/comfort", json.dumps(payload), retain=True)
+                history.append({"area": area, "unit_id": area, "type": "building_comfort", "value": float(avg_comfort)})
                 
             if area_risks or getattr(self, "_area_had_risks", set()) & {area}:
                 if not hasattr(self, "_area_had_risks"):

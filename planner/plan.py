@@ -172,6 +172,15 @@ class TwoTierPlanner:
         self.influx_window = str(learn_cfg.get("influx_window", "-2h"))
         self.influx_bucket = os.getenv("INFLUXDB_BUCKET", "iot_bucket")
         self.influx_org = os.getenv("INFLUXDB_ORG", "iot_org")
+        self._influx_write_api = None
+        if self.influx_client is not None and hasattr(self.influx_client, "write_api"):
+            try:
+                from influxdb_client import WriteOptions
+                self._influx_write_api = self.influx_client.write_api(
+                    write_options=WriteOptions(batch_size=100, flush_interval=2000)
+                )
+            except Exception as exc:
+                logger.debug(f"Planner InfluxDB telemetry writer disabled: {exc}")
 
         self._lock = threading.RLock()
         self.clock_speed = 1.0
@@ -228,9 +237,132 @@ class TwoTierPlanner:
         status = ack.get("status") if isinstance(ack, dict) else None
         return status if status in ("ok", "skipped") else "rejected"
 
+    def _write_influx_point(self, point) -> None:
+        if self._influx_write_api is None or point is None:
+            return
+        try:
+            self._influx_write_api.write(bucket=self.influx_bucket, org=self.influx_org, record=point)
+        except Exception as exc:
+            logger.debug(f"Planner InfluxDB telemetry write failed: {exc}")
+
+    def _record_execution_event(self, area: str, unit_id: str, device: str, command: dict,
+                                ack, safety: bool) -> None:
+        if self._influx_write_api is None:
+            return
+        result = self._ack_result(ack)
+        if result == "skipped":
+            return
+        try:
+            from influxdb_client import Point, WritePrecision
+            latency_ms = float(ack.get("latency_ms", 0.0)) if isinstance(ack, dict) else 0.0
+            p = (
+                Point("execution_events")
+                .tag("area", str(area))
+                .tag("unit_id", str(unit_id))
+                .tag("device", str(device))
+                .tag("tier", "1" if safety else "2")
+                .tag("result", str(result))
+                .field("count", 1)
+                .field("latency_ms", latency_ms)
+                .field("command_json", json.dumps(command, sort_keys=True))
+                .time(int(time.time() * 1e9), WritePrecision.NS)
+            )
+            self._write_influx_point(p)
+        except Exception as exc:
+            logger.debug(f"Failed to record execution_events: {exc}")
+
+    def _record_plan_decision(self, area: str, unit_id: str, plan_payload: dict, counted: list[dict]) -> None:
+        if self._influx_write_api is None:
+            return
+        try:
+            from influxdb_client import Point, WritePrecision
+            tier = str(plan_payload.get("tier", 2))
+            mode = str(plan_payload.get("mode", "adaptation"))
+            plan_name = str(
+                plan_payload.get("selected_plan")
+                or plan_payload.get("hazard")
+                or plan_payload.get("cleared_hazard")
+                or mode
+            )
+            n_total = len(counted)
+            n_ok = sum(1 for r in counted if r.get("result") == "ok")
+            n_failed = n_total - n_ok
+            ts = float(plan_payload.get("timestamp", time.time()))
+            p = (
+                Point("planner_decisions")
+                .tag("area", str(area))
+                .tag("unit_id", str(unit_id))
+                .tag("tier", tier)
+                .tag("mode", mode)
+                .tag("plan_name", plan_name)
+                .field("commands_total", int(n_total))
+                .field("commands_ok", int(n_ok))
+                .field("commands_failed", int(n_failed))
+                .field("model_updates", int(plan_payload.get("model_updates", self.transition_model.n_updates)))
+                .field("faulty_count", int(len(plan_payload.get("faulty_actuators", []))))
+                .field("held_count", int(len(plan_payload.get("held_actuators", []))))
+                .field("severity", int(plan_payload.get("severity", 0)))
+                .time(int(ts * 1e9), WritePrecision.NS)
+            )
+            if "utility" in plan_payload and plan_payload["utility"] is not None:
+                p = p.field("utility", float(plan_payload["utility"]))
+            if "comfort_score" in plan_payload and plan_payload["comfort_score"] is not None:
+                c_val = float(plan_payload["comfort_score"])
+                p = p.field("comfort_score", c_val * 100.0 if c_val <= 1.0 else c_val)
+            if "power_w" in plan_payload and plan_payload["power_w"] is not None:
+                p = p.field("power_w", float(plan_payload["power_w"]))
+            if "wear" in plan_payload and plan_payload["wear"] is not None:
+                p = p.field("wear", float(plan_payload["wear"]))
+            self._write_influx_point(p)
+        except Exception as exc:
+            logger.debug(f"Failed to record planner_decisions: {exc}")
+
+    def _record_planner_status(self) -> None:
+        if self._influx_write_api is None:
+            return
+        try:
+            from influxdb_client import Point, WritePrecision
+            now = time.time()
+            with self._lock:
+                active_hazards = sum(
+                    1
+                    for u_map in self.active_hazards.values()
+                    for r_map in u_map.values()
+                    for sev in r_map.values()
+                    if sev > 0
+                )
+                faults_map = self._current_faults(now)
+                active_faults = sum(len(devs) for devs in faults_map.values())
+                autonomy_flag = 1 if self.autonomy_enabled else 0
+                holds_count = len(self.holds)
+                n_updates = int(self.transition_model.n_updates)
+                speed = float(self.clock_speed)
+                th_t = self.transition_model.theta_T
+                th_c = self.transition_model.theta_C
+            p = (
+                Point("planner_status")
+                .tag("scope", "complex")
+                .field("autonomy_enabled", autonomy_flag)
+                .field("active_holds", int(holds_count))
+                .field("active_hazards", int(active_hazards))
+                .field("active_faults", int(active_faults))
+                .field("model_updates", n_updates)
+                .field("clock_speed", speed)
+                .field("theta_t_conduction", float(th_t[0]))
+                .field("theta_t_window", float(th_t[1]))
+                .field("theta_t_heat", float(th_t[4]))
+                .field("theta_t_cool", float(th_t[5]))
+                .field("theta_c_occ", float(th_c[0]))
+                .time(int(now * 1e9), WritePrecision.NS)
+            )
+            self._write_influx_point(p)
+        except Exception as exc:
+            logger.debug(f"Failed to record planner_status: {exc}")
+
     def _send_cmd(self, area: str, unit_id: str, device: str, command: dict, timeout: float = 0.3,
                   safety: bool = False):
         ack = self._send_cmd_inner(area, unit_id, device, command, timeout, safety)
+        self._record_execution_event(area, unit_id, device, command, ack, safety)
         if self._results_buf is not None:
             self._results_buf.append({"unit_id": unit_id, "device": device, "command": copy.deepcopy(command),
                                       "result": self._ack_result(ack)})
@@ -290,6 +422,7 @@ class TwoTierPlanner:
             with self.executor._lock:
                 self.executor.execution_history.append(exec_report)
             self.executor._publish_execution_status(area, unit_id, exec_report)
+        self._record_plan_decision(area, unit_id, plan_payload, counted)
         if self.mqtt_client is not None:
             try:
                 self.mqtt_client.publish(
@@ -1273,6 +1406,7 @@ class TwoTierPlanner:
             self.mqtt_client.publish("Complex/autonomy", json.dumps(payload), qos=1, retain=True)
         except Exception as exc:
             logger.debug(f"Failed to publish autonomy state: {exc}")
+        self._record_planner_status()
 
     def _publish_control_result(self, payload: dict, topic: str, reason: str | None = None) -> None:
         if self.mqtt_client is None or not isinstance(payload.get("request_id"), str):
@@ -1351,6 +1485,7 @@ class TwoTierPlanner:
 
         if not self.autonomy_enabled:
             self._publish_faults_if_changed()
+            self._record_planner_status()
             return []
         plans = []
         with self._lock:
@@ -1370,6 +1505,7 @@ class TwoTierPlanner:
 
         self.plan_park_and_microgrid()
         self._publish_faults_if_changed()
+        self._record_planner_status()
         return plans
 
     # ------------------------------------------------------------------ MQTT routing
@@ -1524,6 +1660,11 @@ def main():
     except KeyboardInterrupt:
         logger.info("Shutting down planner...")
     finally:
+        if planner._influx_write_api is not None:
+            try:
+                planner._influx_write_api.close()
+            except Exception:
+                pass
         client.loop_stop()
         client.disconnect()
 

@@ -1,0 +1,1983 @@
+{
+  "annotations": {
+    "list": []
+  },
+  "description": "Full single-apartment telemetry inspector: all 14 environmental/utility/safety sensors, all 12 actuators with state timelines, comfort decomposition, and MAPE-K Planner & Executor logs.",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "dashboard",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Command & Overview",
+      "tooltip": "Residenza Parco \u2014 Live Complex Monitoring & KPIs",
+      "type": "link",
+      "url": "/d/se4as_overview"
+    },
+    {
+      "asDropdown": false,
+      "icon": "home",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Apartment & Actuator Inspector",
+      "tooltip": "Single-apartment 14-sensor & 12-actuator deep dive",
+      "type": "link",
+      "url": "/d/se4as_unit_inspector"
+    },
+    {
+      "asDropdown": false,
+      "icon": "graph",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": false,
+      "title": "Statistical Recap & MAPE-K Analytics",
+      "tooltip": "Energy kWh balance, distributions, ML learning & reliability stats",
+      "type": "link",
+      "url": "/d/se4as_analytics"
+    }
+  ],
+  "liveNow": false,
+  "panels": [
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "panels": [],
+      "title": "Unit ${unit} \u2014 Live Sensor & Comfort Status",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 60
+              },
+              {
+                "color": "green",
+                "value": 80
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 0,
+        "y": 1
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n              |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n              |> filter(fn: (r) => r._measurement == \"analysis\" and r.unit_id == \"${unit}\" and r.type == \"comfort_index\" and r._field == \"value\")\n              |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n              |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Comfort",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 19
+              },
+              {
+                "color": "orange",
+                "value": 25
+              },
+              {
+                "color": "red",
+                "value": 28
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 3,
+        "y": 1
+      },
+      "id": 3,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n              |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n              |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id == \"${unit}\" and r.type == \"temperature\" and r._field == \"value\")\n              |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n              |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Temperature",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "orange",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 35
+              },
+              {
+                "color": "yellow",
+                "value": 65
+              },
+              {
+                "color": "red",
+                "value": 75
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 6,
+        "y": 1
+      },
+      "id": 4,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n              |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n              |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id == \"${unit}\" and r.type == \"humidity\" and r._field == \"value\")\n              |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n              |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Humidity",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ppm",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 900
+              },
+              {
+                "color": "red",
+                "value": 1200
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 9,
+        "y": 1
+      },
+      "id": 5,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n              |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n              |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id == \"${unit}\" and r.type == \"co2\" and r._field == \"value\")\n              |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n              |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "CO\u2082",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "con\u03bcgm3",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 20
+              },
+              {
+                "color": "red",
+                "value": 35
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 12,
+        "y": 1
+      },
+      "id": 6,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n              |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n              |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id == \"${unit}\" and r.type == \"pm2_5\" and r._field == \"value\")\n              |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n              |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "PM2.5",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "light-blue",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 15,
+        "y": 1
+      },
+      "id": 7,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n              |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n              |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id == \"${unit}\" and r.type == \"occupancy\" and r._field == \"value\")\n              |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n              |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Occupancy",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 2000
+              },
+              {
+                "color": "red",
+                "value": 3500
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 18,
+        "y": 1
+      },
+      "id": 8,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n              |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n              |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id == \"${unit}\" and r.type == \"power\" and r._field == \"value\")\n              |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n              |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Power Draw",
+      "type": "stat"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": " L/min",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 8
+              },
+              {
+                "color": "red",
+                "value": 11.5
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 3,
+        "x": 21,
+        "y": 1
+      },
+      "id": 9,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n              |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n              |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id == \"${unit}\" and r.type == \"water_flow\" and r._field == \"value\")\n              |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n              |> keep(columns: [\"_time\", \"_value\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Water Flow",
+      "type": "stat"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 5
+      },
+      "id": 10,
+      "panels": [],
+      "title": "Unit ${unit} \u2014 Environmental & Air Quality Sensors",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Indoor Temp"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "HVAC Setpoint"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              },
+              {
+                "id": "custom.lineInterpolation",
+                "value": "stepAfter"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Outdoor Temp"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "light-blue"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    6,
+                    4
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 6
+      },
+      "id": 11,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "mean"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n              |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n              |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id == \"${unit}\" and r.type == \"temperature\" and r._field == \"value\")\n              |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n              |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: \"Indoor Temp\"}))\n              |> group(columns: [\"_field\"])\n              |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n              |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n              |> filter(fn: (r) => r._measurement == \"actuator_states\" and r.unit_id == \"${unit}\" and r.type == \"hvac\" and r._field == \"setpoint\")\n              |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n              |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: \"HVAC Setpoint\"}))\n              |> group(columns: [\"_field\"])\n              |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "refId": "B"
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n              |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n              |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id == \"park\" and r.type == \"temperature\" and r._field == \"value\")\n              |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n              |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: \"Outdoor Temp\"}))\n              |> group(columns: [\"_field\"])\n              |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "refId": "C"
+        }
+      ],
+      "title": "Temperature vs HVAC Setpoint & Outdoor",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CO2 (ppm)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ppm"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PM2.5 (\u00b5g/m\u00b3)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "PM10 (\u00b5g/m\u00b3)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 6
+      },
+      "id": 12,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n              |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n              |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id == \"${unit}\" and r.type == \"co2\" and r._field == \"value\")\n              |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n              |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: \"CO2 (ppm)\"}))\n              |> group(columns: [\"_field\"])\n              |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n              |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n              |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id == \"${unit}\" and (r.type == \"pm2_5\" or r.type == \"pm10\") and r._field == \"value\")\n              |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n              |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: if r.type == \"pm2_5\" then \"PM2.5 (\u00b5g/m\u00b3)\" else \"PM10 (\u00b5g/m\u00b3)\"}))\n              |> group(columns: [\"_field\"])\n              |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "refId": "B"
+        }
+      ],
+      "title": "Indoor Air Quality: CO\u2082, PM2.5 & PM10",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Light (lux)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Humidity (%)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Noise (dB)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 6
+      },
+      "id": 13,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "mean"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n          |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n          |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id == \"${unit}\" and r._field == \"value\")\n          |> filter(fn: (r) => r.type == \"humidity\" or r.type == \"noise_level\" or r.type == \"light\")\n          |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n          |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: if r.type == \"humidity\" then \"Humidity (%)\" else if r.type == \"noise_level\" then \"Noise (dB)\" else \"Light (lux)\"}))\n          |> group(columns: [\"_field\"])\n          |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Humidity, Noise (dB) & Light (lux)",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 14
+      },
+      "id": 14,
+      "panels": [],
+      "title": "Unit ${unit} \u2014 Utilities & Safety Sensors",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "drawStyle": "line",
+            "fillOpacity": 15,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Power (W)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "watt"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Water (L/min)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Gas (m\u00b3/h)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 15
+      },
+      "id": 15,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n          |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n          |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id == \"${unit}\" and r._field == \"value\")\n          |> filter(fn: (r) => r.type == \"power\" or r.type == \"water_flow\" or r.type == \"gas_flow\")\n          |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n          |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: if r.type == \"power\" then \"Power (W)\" else if r.type == \"water_flow\" then \"Water (L/min)\" else \"Gas (m\u00b3/h)\"}))\n          |> group(columns: [\"_field\"])\n          |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Utilities: Electrical Power, Water Flow & Gas Flow",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "drawStyle": "line",
+            "fillOpacity": 20,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 15
+      },
+      "id": 16,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n              |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n              |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id == \"${unit}\" and r._field == \"value\")\n              |> filter(fn: (r) => r.type == \"smoke\" or r.type == \"gas\" or r.type == \"co\")\n              |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)\n              |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: if r.type == \"smoke\" then \"Smoke (%)\" else if r.type == \"gas\" then \"Gas (%LEL)\" else \"CO (ppm)\"}))\n              |> group(columns: [\"_field\"])\n              |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n              |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n              |> filter(fn: (r) => r._measurement == \"analysis\" and r.unit_id == \"${unit}\" and r._field == \"value\")\n              |> filter(fn: (r) => r.type == \"fire_risk\" or r.type == \"gas_co_risk\" or r.type == \"water_leak_risk\")\n              |> aggregateWindow(every: v.windowPeriod, fn: max, createEmpty: false)\n              |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: r.type}))\n              |> group(columns: [\"_field\"])\n              |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "refId": "B"
+        }
+      ],
+      "title": "Safety Sensors (Smoke, Gas, CO) & Risk Severity",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 22
+      },
+      "id": 17,
+      "panels": [],
+      "title": "Unit ${unit} \u2014 All 12 Actuators (State Timelines & Modulation)",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "off": {
+                  "text": "OFF",
+                  "color": "dark-gray"
+                },
+                "heat": {
+                  "text": "HEAT",
+                  "color": "orange"
+                },
+                "cool": {
+                  "text": "COOL",
+                  "color": "blue"
+                },
+                "dry": {
+                  "text": "DRY",
+                  "color": "purple"
+                },
+                "fan": {
+                  "text": "FAN",
+                  "color": "green"
+                },
+                "on": {
+                  "text": "ON",
+                  "color": "green"
+                },
+                "eco": {
+                  "text": "ECO",
+                  "color": "yellow"
+                },
+                "open": {
+                  "text": "OPEN",
+                  "color": "light-blue"
+                },
+                "closed": {
+                  "text": "CLOSED",
+                  "color": "dark-blue"
+                },
+                "true": {
+                  "text": "SHED",
+                  "color": "orange"
+                },
+                "false": {
+                  "text": "OFF",
+                  "color": "dark-gray"
+                }
+              }
+            }
+          ],
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 23
+      },
+      "id": 18,
+      "options": {
+        "mergeValues": true,
+        "rowHeight": 0.85,
+        "showValue": "auto",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n          |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n          |> filter(fn: (r) => r._measurement == \"actuator_states\" and r.unit_id == \"${unit}\")\n          |> filter(fn: (r) =>\n              (r.type == \"hvac\" and r._field == \"mode\") or\n              (r.type == \"hvac\" and r._field == \"boost\") or\n              (r.type == \"boiler\" and r._field == \"mode\") or\n              (r.type == \"boiler\" and r._field == \"burner\") or\n              (r.type == \"window\" and r._field == \"position_str\") or\n              (r.type == \"smart_plug\" and r._field == \"shed\")\n          )\n          |> map(fn: (r) => ({\n              _time: r._time,\n              _value: string(v: r._value),\n              _field:\n                if r.type == \"hvac\" and r._field == \"mode\" then \"HVAC Mode\"\n                else if r.type == \"hvac\" and r._field == \"boost\" then \"HVAC Boost\"\n                else if r.type == \"boiler\" and r._field == \"mode\" then \"Boiler Mode\"\n                else if r.type == \"boiler\" and r._field == \"burner\" then \"Boiler Burner\"\n                else if r.type == \"window\" then \"Window\"\n                else \"Smart Plug Shed\"\n          }))\n          |> group(columns: [\"_field\"])\n          |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Climate & Energy Actuators State Timeline",
+      "type": "state-timeline"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "open": {
+                  "text": "OPEN",
+                  "color": "green"
+                },
+                "closed": {
+                  "text": "CLOSED!",
+                  "color": "red"
+                },
+                "off": {
+                  "text": "OFF",
+                  "color": "dark-blue"
+                },
+                "on": {
+                  "text": "ACTIVE!",
+                  "color": "red"
+                },
+                "info": {
+                  "text": "INFO",
+                  "color": "green"
+                },
+                "warning": {
+                  "text": "WARNING",
+                  "color": "orange"
+                },
+                "danger": {
+                  "text": "DANGER",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 23
+      },
+      "id": 19,
+      "options": {
+        "mergeValues": true,
+        "rowHeight": 0.85,
+        "showValue": "auto",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n          |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n          |> filter(fn: (r) => r._measurement == \"actuator_states\" and r.unit_id == \"${unit}\")\n          |> filter(fn: (r) =>\n              (r.type == \"gas_valve\" and r._field == \"position_str\") or\n              (r.type == \"water_valve\" and r._field == \"position_str\") or\n              (r.type == \"sprinkler\" and r._field == \"state\") or\n              (r.type == \"alarm\" and r._field == \"siren\") or\n              (r.type == \"resident_display\" and r._field == \"alert_level\")\n          )\n          |> map(fn: (r) => ({\n              _time: r._time,\n              _value: string(v: r._value),\n              _field:\n                if r.type == \"gas_valve\" then \"Gas Valve\"\n                else if r.type == \"water_valve\" then \"Water Valve\"\n                else if r.type == \"sprinkler\" then \"Fire Sprinkler\"\n                else if r.type == \"alarm\" then \"Apartment Siren\"\n                else \"Resident Display\"\n          }))\n          |> group(columns: [\"_field\"])\n          |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Safety & Isolation Actuators State Timeline",
+      "type": "state-timeline"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "opacity",
+            "lineInterpolation": "stepAfter",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Blinds (%)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Lights (%)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "VMC Level (0-3)"
+            },
+            "properties": [
+              {
+                "id": "max",
+                "value": 3
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "HVAC Filter (0-3)"
+            },
+            "properties": [
+              {
+                "id": "max",
+                "value": 3
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 0,
+        "y": 31
+      },
+      "id": 20,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n          |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n          |> filter(fn: (r) => r._measurement == \"actuator_states\" and r.unit_id == \"${unit}\")\n          |> filter(fn: (r) =>\n              (r.type == \"ventilation\" and r._field == \"level\") or\n              (r.type == \"hvac\" and r._field == \"filter_level\") or\n              (r.type == \"blinds\" and r._field == \"position\") or\n              (r.type == \"lights\" and r._field == \"level\")\n          )\n          |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false)\n          |> map(fn: (r) => ({_time: r._time, _value: r._value, _field:\n              if r.type == \"ventilation\" then \"VMC Level (0-3)\"\n              else if r.type == \"hvac\" then \"HVAC Filter (0-3)\"\n              else if r.type == \"blinds\" then \"Blinds (%)\"\n              else \"Lights (%)\"\n          }))\n          |> group(columns: [\"_field\"])\n          |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Modulating Actuators: VMC, Filter Level, Blinds & Lights",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "watt",
+          "min": 0,
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "drawStyle": "line",
+            "fillOpacity": 20,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 12,
+        "x": 12,
+        "y": 31
+      },
+      "id": 21,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "mean"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n          |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n          |> filter(fn: (r) => r._measurement == \"actuator_states\" and r.unit_id == \"${unit}\" and r._field == \"power_w\")\n          |> filter(fn: (r) => r.type == \"hvac\" or r.type == \"boiler\" or r.type == \"ventilation\" or r.type == \"lights\" or r.type == \"alarm\" or r.type == \"resident_display\")\n          |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n          |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: r.type}))\n          |> group(columns: [\"_field\"])\n          |> keep(columns: [\"_time\", \"_field\", \"_value\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Actuator Power Draw Breakdown (Unit ${unit})",
+      "type": "timeseries"
+    },
+    {
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 38
+      },
+      "id": 22,
+      "panels": [],
+      "title": "Unit ${unit} \u2014 MAPE-K Planner Utility & Command Audit",
+      "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "opacity",
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "showPoints": "never",
+            "spanNulls": true,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Predicted Comfort (%)"
+            },
+            "properties": [
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Utility U(a)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Wear Penalty"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 10,
+        "x": 0,
+        "y": 39
+      },
+      "id": 23,
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "mean"
+          ],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n          |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n          |> filter(fn: (r) => r._measurement == \"planner_decisions\" and r.unit_id == \"${unit}\")\n          |> filter(fn: (r) => r._field == \"utility\" or r._field == \"comfort_score\" or r._field == \"wear\")\n          |> aggregateWindow(every: v.windowPeriod, fn: mean, createEmpty: false)\n          |> map(fn: (r) => ({_time: r._time, _value: r._value, _field: if r._field == \"utility\" then \"Utility U(a)\" else if r._field == \"comfort_score\" then \"Predicted Comfort (%)\" else \"Wear Penalty\"}))\n          |> group(columns: [\"_field\"])\n          |> keep(columns: [\"_time\", \"_value\", \"_field\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Planner Multi-Attribute Utility & Comfort Score",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "influxdb",
+        "uid": "P1809F7CD0C757291"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "left",
+            "cellOptions": {
+              "type": "auto"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Time"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 152
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Actuator"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Result"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 76
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "ok": {
+                        "text": "OK",
+                        "color": "green"
+                      },
+                      "no_ack": {
+                        "text": "NO ACK",
+                        "color": "red"
+                      },
+                      "rejected": {
+                        "text": "REJECTED",
+                        "color": "orange"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tier"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 68
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "TIER 1",
+                        "color": "red"
+                      },
+                      "2": {
+                        "text": "TIER 2",
+                        "color": "blue"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Latency"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 82
+              },
+              {
+                "id": "unit",
+                "value": "ms"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 14,
+        "x": 10,
+        "y": 39
+      },
+      "id": 24,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "P1809F7CD0C757291"
+          },
+          "query": "from(bucket: \"iot_bucket\")\n          |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n          |> filter(fn: (r) => r._measurement == \"execution_events\" and r.unit_id == \"${unit}\")\n          |> filter(fn: (r) => r._field == \"command_json\" or r._field == \"latency_ms\")\n          |> pivot(rowKey: [\"_time\", \"device\", \"tier\", \"result\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n          |> group()\n          |> sort(columns: [\"_time\"], desc: true)\n          |> limit(n: 50)\n          |> keep(columns: [\"_time\", \"tier\", \"device\", \"result\", \"latency_ms\", \"command_json\"])",
+          "refId": "A"
+        }
+      ],
+      "title": "Executed Commands Audit Log (Unit ${unit})",
+      "type": "table",
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "_time": 0,
+              "device": 1,
+              "result": 2,
+              "tier": 3,
+              "command_json": 4,
+              "latency_ms": 5
+            },
+            "renameByName": {
+              "_time": "Time",
+              "device": "Actuator",
+              "result": "Result",
+              "tier": "Tier",
+              "command_json": "Command Payload",
+              "latency_ms": "Latency"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "style": "dark",
+  "tags": [
+    "se4as",
+    "apartment",
+    "actuators",
+    "inspector"
+  ],
+  "templating": {
+    "list": [
+      {
+        "current": {
+          "selected": true,
+          "text": "A-0-1",
+          "value": "A-0-1"
+        },
+        "datasource": {
+          "type": "influxdb",
+          "uid": "P1809F7CD0C757291"
+        },
+        "definition": "from(bucket: \"iot_bucket\") |> range(start: -24h) |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id =~ /^[A-D]-[0-9]-[0-9]$/) |> keep(columns: [\"unit_id\"]) |> group() |> distinct(column: \"unit_id\") |> sort()",
+        "description": "Select apartment unit (A-0-1 through D-3-2)",
+        "hide": 0,
+        "includeAll": false,
+        "label": "Apartment",
+        "multi": false,
+        "name": "unit",
+        "options": [],
+        "query": "from(bucket: \"iot_bucket\") |> range(start: -24h) |> filter(fn: (r) => r._measurement == \"readings\" and r.unit_id =~ /^[A-D]-[0-9]-[0-9]$/) |> keep(columns: [\"unit_id\"]) |> group() |> distinct(column: \"unit_id\") |> sort()",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "sort": 1,
+        "type": "query"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "Residenza Parco \u2014 Apartment & Actuator Deep-Dive",
+  "uid": "se4as_unit_inspector",
+  "version": 1
+}
